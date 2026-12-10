@@ -20,7 +20,24 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private
 const isPhone = () => matchMedia('(max-width: 760px)').matches;
 const catColor = (c) => (c ? `var(--c-${PALETTE.includes(c.color) ? c.color : 'slate'})` : 'transparent');
 
-const ui = { filter: lsGet('wb.filter') || 'all', active: 'today', view: null };
+const KINDS = [
+  { id: 'book', name: 'Books', add: 'Add a book' },
+  { id: 'movie', name: 'Movies', add: 'Add a movie' },
+  { id: 'exhibition', name: 'Exhibitions', add: 'Add an exhibition' },
+  { id: 'sport', name: 'Sports', add: 'Add a sports event' },
+  { id: 'music', name: 'Music', add: 'Add music' },
+];
+
+const readFilters = () => { try { return new Set(JSON.parse(lsGet('wb.filters') || '[]')); } catch { return new Set(); } };
+const ui = {
+  filters: readFilters(),                       // selected category ids; empty = all
+  active: 'today',                              // lane shown on phones
+  section: lsGet('wb.section') === 'culture' ? 'culture' : 'board',
+  kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
+  view: null,
+};
+const saveFilters = () => lsSet('wb.filters', JSON.stringify([...ui.filters]));
+const singleFilter = () => (ui.filters.size === 1 ? [...ui.filters][0] : null);
 
 // ─── Boot ────────────────────────────────────────────────
 
@@ -34,7 +51,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') renderBoard();
+    if (ui.view === 'board') { renderBoard(); renderCulture(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -73,13 +90,26 @@ function showBoard() {
   $('#loginView').hidden = true;
   $('#boardView').hidden = false;
   $('#fab').hidden = false;
+  $('#bottomnav').hidden = false;
   document.body.classList.add('board-mode');
-  if (ui.filter !== 'all' && !store.catById(ui.filter)) ui.filter = 'all';
-  renderBoard();
+  for (const id of ui.filters) if (!store.catById(id)) ui.filters.delete(id);
+  showSection(ui.section);
   applyRules();
   scheduleMidnight();
   sync.syncNow();
   if (isPhone()) requestAnimationFrame(() => goToLane('today', false));
+}
+
+function showSection(name) {
+  ui.section = name;
+  lsSet('wb.section', name);
+  $('#boardPane').hidden = name !== 'board';
+  $('#culturePane').hidden = name !== 'culture';
+  $('#viewTitle').textContent = name === 'culture' ? 'Culture' : 'Week Board';
+  $('#fab').setAttribute('aria-label', name === 'culture' ? 'Add to culture list' : 'Add task');
+  $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  renderBoard();
+  renderCulture();
 }
 
 // Phone: show one lane. Tabs and swipes both end up here.
@@ -185,6 +215,7 @@ function showLogin(message) {
   document.body.classList.remove('board-mode');
   $('#boardView').hidden = true;
   $('#fab').hidden = true;
+  $('#bottomnav').hidden = true;
   const v = $('#loginView');
   v.hidden = false;
   v.innerHTML = loginForm(message);
@@ -215,7 +246,7 @@ function dueHTML(t, d) {
   return `<span class="due">${fmt(due)}</span>`;
 }
 
-const visible = (status) => store.tasksIn(status).filter((t) => ui.filter === 'all' || t.category_id === ui.filter);
+const visible = (status) => store.tasksIn(status).filter((t) => !ui.filters.size || ui.filters.has(t.category_id));
 
 function renderBoard() {
   if (ui.view !== 'board') return;
@@ -232,7 +263,7 @@ function renderBoard() {
 
   const cats = store.activeCats();
   $('#filters').innerHTML = [{ id: 'all', name: 'All' }, ...cats].map((c) =>
-    `<button class="chip" type="button" data-f="${c.id}" aria-pressed="${ui.filter === c.id}">${
+    `<button class="chip" type="button" data-f="${c.id}" aria-pressed="${c.id === 'all' ? !ui.filters.size : ui.filters.has(c.id)}">${
       c.id !== 'all' ? `<span class="sw" style="--c:${catColor(c)}"></span>` : ''}${esc(c.name)}</button>`).join('');
 
   $('#tabs').innerHTML = COLS.map((c) =>
@@ -265,6 +296,82 @@ function renderBoard() {
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.value; el.focus(); el.setSelectionRange(keep.start, keep.start); } }
 }
 
+// ─── Culture ─────────────────────────────────────────────
+
+function renderCulture() {
+  if (ui.view !== 'board' || ui.section !== 'culture') return;
+  const ae = document.activeElement;
+  const typing = ae?.id === 'cquick' ? { value: ae.value, start: ae.selectionStart } : null;
+  const draft = typing ? typing.value : ($('#cquick')?.dataset.cadd === ui.kind ? $('#cquick').value : '');
+  const scrollTop = $('#clist').scrollTop;
+
+  $('#kinds').innerHTML = KINDS.map((k) =>
+    `<button class="chip" type="button" role="tab" data-kind="${k.id}" aria-selected="${ui.kind === k.id}" aria-pressed="${ui.kind === k.id}">${k.name}<span class="count">${store.cultureIn(k.id).length}</span></button>`).join('');
+
+  const kind = KINDS.find((k) => k.id === ui.kind);
+  const list = store.cultureIn(kind.id);
+  $('#clist').innerHTML = `
+    <input class="quick cquick" id="cquick" data-cadd="${kind.id}" placeholder="+ ${kind.add}" autocomplete="off" enterkeyhint="done">
+    ${list.length ? `<ul class="citems">${list.map((c) => `
+      <li class="citem${c.notes ? ' has-note' : ''}" data-cid="${c.id}" tabindex="0">
+        <div class="t">${esc(c.title)}</div>
+        ${c.notes ? `<div class="cnote">${esc(c.notes.split('\n')[0])}</div>` : ''}
+        <button class="done" type="button" data-cdone="${c.id}" aria-label="Mark “${esc(c.title)}” done" title="Done">✓</button>
+      </li>`).join('')}</ul>` : `<p class="empty">No ${kind.name.toLowerCase()} on the list yet.</p>`}`;
+
+  const input = $('#cquick');
+  input.value = draft;
+  if (typing) { input.focus(); input.setSelectionRange(typing.start, typing.start); }
+  $('#clist').scrollTop = scrollTop;
+}
+
+function markCultureDone(id) {
+  const c = store.culture.get(id);
+  store.updateCulture(id, { done_at: new Date().toISOString() });
+  toast(`Done: ${c.title}`, 'Undo', () => store.updateCulture(id, { done_at: null }));
+}
+
+function openCulture(item) {
+  const isNew = !item;
+  const draft = item ? { ...item } : { title: '', notes: '', kind: ui.kind };
+  openLayer(`
+    <form class="sheet" id="cultureSheet" role="dialog" aria-modal="true" aria-labelledby="cs-h" novalidate>
+      <h3 id="cs-h">${isNew ? 'Add to culture list' : 'Edit'}</h3>
+      <div class="field"><label for="c-title">Title</label><input id="c-title" required maxlength="500" value="${esc(draft.title)}" placeholder="Title, artist, event…" enterkeyhint="done"></div>
+      <div class="field"><label for="c-kind">List</label><select id="c-kind">${
+        KINDS.map((k) => `<option value="${k.id}" ${draft.kind === k.id ? 'selected' : ''}>${k.name}</option>`).join('')}</select></div>
+      <div class="field"><label for="c-notes">Notes</label><textarea id="c-notes" placeholder="Author, where, when, rating, link…">${esc(draft.notes)}</textarea></div>
+      <div class="actions">
+        ${isNew ? '' : '<button type="button" class="btn danger" id="c-del">Delete</button>'}
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">${isNew ? 'Add' : 'Save'}</button>
+      </div>
+    </form>`);
+  const sheet = $('#cultureSheet');
+  const del = $('#c-del', sheet);
+  del?.addEventListener('click', () => {
+    if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirm delete'; return; }
+    store.updateCulture(item.id, { deleted_at: new Date().toISOString() });
+    closeSheet();
+    toast(`Deleted: ${item.title}`, 'Undo', () => store.updateCulture(item.id, { deleted_at: null }));
+  });
+  sheet.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = $('#c-title').value.trim();
+    if (!title) return $('#c-title').focus();
+    const fields = { title, kind: $('#c-kind').value, notes: $('#c-notes').value };
+    if (isNew) store.createCulture(fields);
+    else {
+      if (fields.kind !== item.kind) { const top = store.cultureIn(fields.kind)[0]; fields.sort_key = top ? top.sort_key - 1 : 0; }
+      store.updateCulture(item.id, fields);
+    }
+    if (fields.kind !== ui.kind) { ui.kind = fields.kind; lsSet('wb.kind', ui.kind); renderCulture(); }
+    closeSheet();
+  });
+  if (isNew || !isPhone()) setTimeout(() => $('#c-title')?.focus(), 30);
+}
+
 function renderSync(s) {
   const btn = $('#sync');
   const text = $('#synctext');
@@ -290,11 +397,26 @@ document.addEventListener('click', (e) => {
     if (sync.getStatus().state === 'signedout') return openLoginSheet();
     return sync.syncNow();
   }
-  if (el.closest('#settingsBtn')) return openSettings();
-  if (el.closest('#fab')) return openTask(null);
+  const nav = el.closest('[data-nav]');
+  if (nav) return nav.dataset.nav === 'settings' ? openSettings() : showSection(nav.dataset.nav);
+  if (el.closest('#fab')) return ui.section === 'culture' ? openCulture(null) : openTask(null);
+
+  const kind = el.closest('[data-kind]');
+  if (kind) { ui.kind = kind.dataset.kind; lsSet('wb.kind', ui.kind); $('#clist').scrollTop = 0; return renderCulture(); }
+  const cdone = el.closest('[data-cdone]');
+  if (cdone) return markCultureDone(cdone.dataset.cdone);
+  const citem = el.closest('.citem');
+  if (citem && !el.closest('#layer')) return openCulture(store.culture.get(citem.dataset.cid));
 
   const f = el.closest('[data-f]');
-  if (f) { ui.filter = f.dataset.f; lsSet('wb.filter', ui.filter); return renderBoard(); }
+  if (f) {
+    const id = f.dataset.f;
+    if (id === 'all') ui.filters.clear();
+    else if (ui.filters.has(id)) ui.filters.delete(id);
+    else ui.filters.add(id);
+    saveFilters();
+    return renderBoard();
+  }
 
   const tab = el.closest('[data-tab]');
   if (tab) return goToLane(tab.dataset.tab);
@@ -376,12 +498,22 @@ $('#board').addEventListener('contextmenu', (e) => { if (e.target.closest('.card
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#layer').innerHTML) return closeSheet();
   if (e.key === 'Enter' && e.target.matches('.card')) return openTask(store.tasks.get(e.target.dataset.id));
+  if (e.key === 'Enter' && e.target.matches('.citem')) return openCulture(store.culture.get(e.target.dataset.cid));
+  if (e.key === 'Enter' && e.target.matches('[data-cadd]')) {
+    const input = e.target;
+    const title = input.value.trim();
+    if (!title) return;
+    store.createCulture({ title, kind: input.dataset.cadd });
+    input.value = '';
+    $('#cquick')?.focus();
+    return;
+  }
   if (e.key === 'Enter' && e.target.matches('[data-add]')) {
     const input = e.target;
     const title = input.value.trim();
     if (!title) return;
     const status = input.dataset.add;
-    store.createTask({ title, status, sort_key: store.topSortKey(status), category_id: ui.filter === 'all' ? null : ui.filter });
+    store.createTask({ title, status, sort_key: store.topSortKey(status), category_id: singleFilter() });
     input.value = '';
     $(`#quick-${status}`)?.focus();
   }
@@ -450,7 +582,7 @@ function closeSheet() { $('#layer').innerHTML = ''; }
 
 function openTask(task) {
   const isNew = !task;
-  const draft = task ? { ...task } : { title: '', notes: '', category_id: ui.filter === 'all' ? null : ui.filter, due_date: null, status: ui.active };
+  const draft = task ? { ...task } : { title: '', notes: '', category_id: singleFilter(), due_date: null, status: ui.active };
   const cats = store.activeCats();
   openLayer(`
     <form class="sheet" id="taskSheet" role="dialog" aria-modal="true" aria-labelledby="sh-h" novalidate>
@@ -566,7 +698,7 @@ async function openSettings() {
     if (del) {
       if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirm'; return; }
       store.updateCat(del.dataset.catDel, { deleted_at: new Date().toISOString() });
-      if (ui.filter === del.dataset.catDel) { ui.filter = 'all'; lsSet('wb.filter', 'all'); renderBoard(); }
+      if (ui.filters.delete(del.dataset.catDel)) { saveFilters(); renderBoard(); }
       return renderCats();
     }
     if (e.target.closest('#addCat')) {

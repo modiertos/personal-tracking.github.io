@@ -6,7 +6,8 @@ import { nowISO } from './dates.js';
 
 export const tasks = new Map();
 export const cats = new Map();
-const maps = { tasks, categories: cats };
+export const culture = new Map();
+const maps = { tasks, categories: cats, culture };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -15,9 +16,10 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c] = await Promise.all([db.getAll('tasks'), db.getAll('categories')]);
+  const [t, c, k] = await Promise.all([db.getAll('tasks'), db.getAll('categories'), db.getAll('culture')]);
   t.forEach((x) => tasks.set(x.id, x));
   c.forEach((x) => cats.set(x.id, x));
+  k.forEach((x) => culture.set(x.id, x));
   await prune();
 }
 
@@ -27,7 +29,7 @@ async function prune() {
   for (const [store, map] of Object.entries(maps)) {
     const gone = [];
     for (const r of map.values()) {
-      const end = r.deleted_at || r.completed_at;
+      const end = r.deleted_at || r.completed_at || r.done_at;
       if (end && !r.dirty && Date.parse(end) < cutoff) { gone.push(r.id); map.delete(r.id); }
     }
     if (gone.length) await db.deleteMany(store, gone);
@@ -37,6 +39,7 @@ async function prune() {
 export async function reset() {
   tasks.clear();
   cats.clear();
+  culture.clear();
   await db.clearAll();
   emit(false);
 }
@@ -56,7 +59,11 @@ export const topSortKey = (status) => {
 };
 
 export const pendingCount = () =>
-  [...tasks.values(), ...cats.values()].reduce((n, r) => n + (r.dirty ? 1 : 0), 0);
+  [...tasks.values(), ...cats.values(), ...culture.values()].reduce((n, r) => n + (r.dirty ? 1 : 0), 0);
+
+export const cultureIn = (kind) =>
+  [...culture.values()].filter((c) => c.kind === kind && !c.deleted_at && !c.done_at)
+    .sort((a, b) => a.sort_key - b.sort_key || a.created_at.localeCompare(b.created_at));
 
 export const dirtyRecords = (store) => [...maps[store].values()].filter((r) => r.dirty);
 
@@ -97,6 +104,19 @@ export function updateCat(id, patch) {
   return c ? write('categories', { ...c, ...patch }) : null;
 }
 
+export function createCulture(fields) {
+  const list = cultureIn(fields.kind);
+  return write('culture', {
+    id: crypto.randomUUID(), kind: 'book', title: '', notes: '', done_at: null, deleted_at: null,
+    created_at: nowISO(), sort_key: list.length ? list[0].sort_key - 1 : 0, ...fields,
+  });
+}
+
+export function updateCulture(id, patch) {
+  const c = culture.get(id);
+  return c ? write('culture', { ...c, ...patch }) : null;
+}
+
 // Default categories use fixed ids, so if two devices create them at the
 // same time they merge into one set instead of duplicating.
 const DEFAULT_CATS = [
@@ -128,6 +148,7 @@ export async function markClean(store, pushed) {
 const FIELDS = {
   tasks: ['id', 'title', 'notes', 'status', 'category_id', 'due_date', 'sort_key', 'completed_at', 'created_at', 'updated_at', 'deleted_at'],
   categories: ['id', 'name', 'color', 'sort_key', 'updated_at', 'deleted_at'],
+  culture: ['id', 'kind', 'title', 'notes', 'sort_key', 'done_at', 'created_at', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 
@@ -140,8 +161,8 @@ export async function applyRemote(store, rows) {
   const changed = [];
   for (const row of rows) {
     const rec = Object.fromEntries(FIELDS[store].map((k) => [k, row[k] ?? null]));
-    for (const k of ['updated_at', 'deleted_at', 'completed_at', 'created_at']) if (k in rec) rec[k] = normTs(rec[k]);
-    if (store === 'tasks') rec.notes = rec.notes ?? '';
+    for (const k of ['updated_at', 'deleted_at', 'completed_at', 'done_at', 'created_at']) if (k in rec) rec[k] = normTs(rec[k]);
+    if ('notes' in rec) rec.notes = rec.notes ?? '';
     rec.dirty = 0;
     const cur = map.get(rec.id);
     if (cur && cur.dirty && Date.parse(cur.updated_at) > Date.parse(rec.updated_at)) continue;

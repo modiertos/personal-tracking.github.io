@@ -1,7 +1,7 @@
 // Tiny promise wrapper around IndexedDB: the on-device copy of all data.
 
 const DB_NAME = 'weekboard';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise;
 
 function open() {
@@ -10,7 +10,7 @@ function open() {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        for (const name of ['tasks', 'categories']) {
+        for (const name of ['tasks', 'categories', 'culture']) {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
@@ -46,7 +46,6 @@ export const getMeta = async (key) => (await run('meta', 'readonly', (tx) => tx.
 export const setMeta = (key, value) =>
   run('meta', 'readwrite', (tx) => { tx.objectStore('meta').put({ key, value }); });
 
+const ALL = ['tasks', 'categories', 'culture', 'meta'];
 export const clearAll = () =>
-  run(['tasks', 'categories', 'meta'], 'readwrite', (tx) => {
-    ['tasks', 'categories', 'meta'].forEach((s) => tx.objectStore(s).clear());
-  });
+  run(ALL, 'readwrite', (tx) => { ALL.forEach((s) => tx.objectStore(s).clear()); });

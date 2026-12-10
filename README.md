@@ -10,6 +10,9 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
 - **Offline first.** All tasks live on the device (IndexedDB), so the app is fast and works without internet.
   Changes are queued and synced to Supabase when online: at startup, after every edit, when the app comes
   back to the front, when the connection returns, and every 30 seconds.
+- **Two sections**, switched with the menu at the bottom:
+  - **Board** — tasks in three lanes. The category filters at the top can be combined (tap several); *All* clears them.
+  - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
 - **Conflicts.** If the same task was edited on two devices, the most recent edit wins.
 - **Done.** The ✓ button hides a task. Completed and deleted tasks are removed for good after 30 days.
 - **Automatic moves**, once per day on each device:
@@ -69,6 +72,7 @@ Devices download the new version in the background and show "A new version is re
 | `js/store.js`, `js/db.js` | Data on the device (IndexedDB) |
 | `js/sync.js` | Push/pull with Supabase |
 | `js/rules.js` | Daily automatic moves |
+| Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
 | `js/config.js` | Supabase address and public key |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |
 | `vendor/supabase.js` | Supabase client 2.119.0, kept in the repo so it works offline |

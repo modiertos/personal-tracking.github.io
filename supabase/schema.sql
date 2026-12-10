@@ -119,5 +119,67 @@ end $$;
 revoke all on function public.push_changes(jsonb, jsonb) from public, anon;
 grant execute on function public.push_changes(jsonb, jsonb) to authenticated;
 
+-- ─── Culture list (books, movies, exhibitions, sports, music) ─────────────
+
+create table if not exists public.culture_items (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  kind              text not null check (kind in ('book', 'movie', 'exhibition', 'sport', 'music')),
+  title             text not null check (char_length(title) between 1 and 500),
+  notes             text not null default '',
+  sort_key          double precision not null default 0,
+  done_at           timestamptz,
+  created_at        timestamptz not null,
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists culture_pull_idx on public.culture_items (user_id, server_updated_at);
+
+drop trigger if exists culture_touch on public.culture_items;
+create trigger culture_touch before insert or update on public.culture_items
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.culture_items enable row level security;
+drop policy if exists "own culture" on public.culture_items;
+create policy "own culture" on public.culture_items for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.culture_items from anon;
+grant select, insert, update, delete on public.culture_items to authenticated;
+
+-- Sync with culture items as well. The two-argument version above stays for older app versions.
+create or replace function public.push_changes_v2(p_tasks jsonb, p_categories jsonb, p_culture jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  perform public.push_changes(p_tasks, p_categories);
+
+  insert into culture_items (user_id, id, kind, title, notes, sort_key, done_at, created_at, updated_at, deleted_at)
+  select uid, r.id, r.kind, r.title, coalesce(r.notes, ''), r.sort_key, r.done_at, r.created_at, r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_culture, '[]'::jsonb))
+       as r(id uuid, kind text, title text, notes text, sort_key double precision, done_at timestamptz,
+            created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    kind = excluded.kind, title = excluded.title, notes = excluded.notes, sort_key = excluded.sort_key,
+    done_at = excluded.done_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where culture_items.updated_at < excluded.updated_at;
+
+  delete from culture_items
+   where user_id = uid and coalesce(deleted_at, done_at) < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_changes_v2(jsonb, jsonb, jsonb) from public, anon;
+grant execute on function public.push_changes_v2(jsonb, jsonb, jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';
