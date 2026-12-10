@@ -44,7 +44,14 @@ button { cursor: pointer; }
 /* Header */
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-block: 20px 12px; }
 h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
-.datehint { color: var(--muted); font-size: .9rem; }
+/* Daily routine */
+.daily { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 0 14px; }
+.dgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dgroup .lbl { min-width: 64px; }
+.dcheck { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px 6px 7px; font-size: .85rem; font-weight: 500; white-space: nowrap; }
+.dcheck .box { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 12px; line-height: 1; color: transparent; }
+.dcheck[aria-pressed="true"] { border-color: var(--accent); color: var(--muted); }
+.dcheck[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .sync { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: .85rem; font-weight: 500; white-space: nowrap; }
 .sync .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .sync[data-state="synced"] .dot { background: var(--accent); }
@@ -166,7 +173,13 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 
 @media (max-width: 760px) {
   .top { padding-block: 14px 8px; }
-  .datehint { width: 100%; order: 3; }
+  .daily { flex-direction: column; gap: 8px; padding-block: 0 12px; }
+  .dgroup { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dgroup { gap: 5px; }
+  .dgroup .lbl { min-width: 0; width: 62px; flex: none; font-size: .68rem; }
+  .dcheck { padding: 5px 10px 5px 5px; gap: 5px; font-size: .8rem; }
+  .dcheck .box { width: 18px; height: 18px; font-size: 11px; }
+  .dgroup::-webkit-scrollbar { display: none; }
   .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; margin-bottom: 12px; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; }
   .tabs button { border: 0; background: transparent; border-radius: 7px; padding: 8px 4px; font-weight: 500; }
   .tabs button[aria-selected="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }

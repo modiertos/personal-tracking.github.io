@@ -181,5 +181,59 @@ end $$;
 revoke all on function public.push_changes_v2(jsonb, jsonb, jsonb) from public, anon;
 grant execute on function public.push_changes_v2(jsonb, jsonb, jsonb) to authenticated;
 
+-- ─── Daily checks (morning / evening routine, resets every morning) ───────
+
+create table if not exists public.daily_checks (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                text not null check (char_length(id) <= 80),   -- '<day>:<item>'
+  day               date not null,
+  item              text not null check (char_length(item) <= 40),
+  done              boolean not null default false,
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists checks_pull_idx on public.daily_checks (user_id, server_updated_at);
+
+drop trigger if exists checks_touch on public.daily_checks;
+create trigger checks_touch before insert or update on public.daily_checks
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.daily_checks enable row level security;
+drop policy if exists "own checks" on public.daily_checks;
+create policy "own checks" on public.daily_checks for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.daily_checks from anon;
+grant select, insert, update, delete on public.daily_checks to authenticated;
+
+create or replace function public.push_checks(p_checks jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into daily_checks (user_id, id, day, item, done, updated_at, deleted_at)
+  select uid, r.id, r.day, r.item, coalesce(r.done, false), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_checks, '[]'::jsonb))
+       as r(id text, day date, item text, done boolean, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    done = excluded.done, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where daily_checks.updated_at < excluded.updated_at;
+
+  -- Only recent days matter.
+  delete from daily_checks where user_id = uid and day < current_date - 30;
+end $$;
+
+revoke all on function public.push_checks(jsonb) from public, anon;
+grant execute on function public.push_checks(jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

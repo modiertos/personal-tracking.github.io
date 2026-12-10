@@ -53,17 +53,25 @@ export async function syncNow() {
     await store.markClean('categories', pc);
     await store.markClean('culture', pk);
 
+    // Daily checks have their own function; until the database has it, keep them on the device.
+    const pd = store.dirtyRecords('checks').map((r) => store.toServer('checks', r));
+    if (pd.length) {
+      const { error } = await sb.rpc('push_checks', { p_checks: pd });
+      if (error && error.code !== 'PGRST202') throw error;
+      if (!error) await store.markClean('checks', pd);
+    }
+
     // 2. Pull
     const since = await db.getMeta('last_pull');
     const after = since ? new Date(Date.parse(since) - OVERLAP_MS).toISOString() : null;
     let newest = since || null;
-    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture']]) {
+    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks']]) {
       for (let from = 0; ; from += PAGE) {
         let q = sb.from(table).select('*').order('server_updated_at', { ascending: true }).range(from, from + PAGE - 1);
         if (after) q = q.gt('server_updated_at', after);
         const { data, error } = await q;
         // The culture table arrives with a database update; until it exists, sync the rest.
-        if (error && table === 'culture_items' && (error.code === 'PGRST205' || error.code === '42P01')) break;
+        if (error && table !== 'tasks' && table !== 'categories' && (error.code === 'PGRST205' || error.code === '42P01')) break;
         if (error) throw error;
         await store.applyRemote(local, data);
         for (const r of data) if (!newest || Date.parse(r.server_updated_at) > Date.parse(newest)) newest = r.server_updated_at;

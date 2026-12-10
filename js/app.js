@@ -3,7 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as db from './db.js';
 import { runDailyRules } from './rules.js';
-import { today, parseDay, weekStart, weekEnd, isoWeek, fmt, msUntilMidnight } from './dates.js';
+import { today, iso, parseDay, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
 
 const COLS = [
   { id: 'backlog', name: 'Backlog' },
@@ -28,6 +28,14 @@ const KINDS = [
   { id: 'music', name: 'Music', add: 'Add music' },
 ];
 
+// Daily routine. The day turns over at 4:00, so late-evening ticks count for the evening before.
+const DAILY = [
+  { period: 'Morning', items: [['am-health', 'Health'], ['am-cat', 'Cat'], ['am-bp', 'Blood pressure']] },
+  { period: 'Evening', items: [['pm-cat', 'Cat food & litter'], ['pm-bp', 'Blood pressure']] },
+];
+const DAY_STARTS_AT = 4;
+const routineDay = () => { const d = new Date(); d.setHours(d.getHours() - DAY_STARTS_AT); return iso(d); };
+
 const readFilters = () => { try { return new Set(JSON.parse(lsGet('wb.filters') || '[]')); } catch { return new Set(); } };
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
@@ -51,7 +59,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { renderBoard(); renderCulture(); }
+    if (ui.view === 'board') { renderDaily(); renderBoard(); renderCulture(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -108,9 +116,24 @@ function showSection(name) {
   $('#viewTitle').textContent = name === 'culture' ? 'Culture' : 'Week Board';
   $('#fab').setAttribute('aria-label', name === 'culture' ? 'Add to culture list' : 'Add task');
   $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  renderDaily();
   renderBoard();
   renderCulture();
 }
+
+function renderDaily() {
+  if (ui.view !== 'board') return;
+  const day = routineDay();
+  $('#daily').dataset.day = day;
+  $('#daily').innerHTML = DAILY.map((g) => `
+    <div class="dgroup"><span class="lbl">${g.period}</span>${g.items.map(([id, name]) => {
+      const on = store.isChecked(day, id);
+      return `<button class="dcheck" type="button" data-check="${id}" aria-pressed="${on}"><span class="box" aria-hidden="true">✓</span><span class="name">${esc(name)}</span></button>`;
+    }).join('')}</div>`).join('');
+}
+// Reset in the morning: redraw when the routine day changes (checked every minute and on return to the app).
+setInterval(() => { if (ui.view === 'board' && $('#daily').dataset.day !== routineDay()) renderDaily(); }, 60_000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderDaily(); });
 
 // Phone: show one lane. Tabs and swipes both end up here.
 function goToLane(id, smooth = true) {
@@ -259,7 +282,6 @@ function renderBoard() {
   const board = $('#board');
   const scroll = { left: board.scrollLeft, tops: Object.fromEntries($$('.col', board).map((c) => [c.id, c.scrollTop])) };
 
-  $('#datehint').textContent = `${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })} · week ${isoWeek(d)}`;
 
   const cats = store.activeCats();
   $('#filters').innerHTML = [{ id: 'all', name: 'All' }, ...cats].map((c) =>
@@ -400,6 +422,9 @@ document.addEventListener('click', (e) => {
   const nav = el.closest('[data-nav]');
   if (nav) return nav.dataset.nav === 'settings' ? openSettings() : showSection(nav.dataset.nav);
   if (el.closest('#fab')) return ui.section === 'culture' ? openCulture(null) : openTask(null);
+
+  const chk = el.closest('[data-check]');
+  if (chk) { store.toggleCheck(routineDay(), chk.dataset.check); return; }
 
   const kind = el.closest('[data-kind]');
   if (kind) { ui.kind = kind.dataset.kind; lsSet('wb.kind', ui.kind); $('#clist').scrollTop = 0; return renderCulture(); }
