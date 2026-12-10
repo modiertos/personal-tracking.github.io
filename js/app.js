@@ -44,6 +44,7 @@ async function boot() {
     // Defer: Supabase recommends not awaiting other Supabase calls inside this callback.
     setTimeout(() => {
       if (event === 'SIGNED_IN' && session) onSignedIn(session);
+      if (event === 'PASSWORD_RECOVERY' && session) onSignedIn(session).then(openNewPasswordSheet);
       if (event === 'SIGNED_OUT') sync.refreshStatus();
     }, 0);
   });
@@ -62,7 +63,7 @@ async function onSignedIn(session) {
   if (prev && prev !== session.user.id) await store.reset();
   await db.setMeta('user_id', session.user.id);
   await db.setMeta('email', session.user.email);
-  closeSheet();
+  if ($('#layer #loginForm')) closeSheet();
   if (ui.view !== 'board') showBoard();
   else sync.syncNow();
 }
@@ -94,61 +95,79 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && ui.view === 'board') applyRules();
 });
 
-// ─── Sign in (email one-time code; the link in the email also works) ───
+// ─── Sign in (email + password; "Forgot password" sends a reset link) ───
 
 function loginForm(message) {
   return `
   <form class="login" id="loginForm" novalidate>
     <h1>Week Board</h1>
-    <p class="muted">Sign in with your email. You'll get a one-time code.</p>
+    <p class="muted">Sign in to sync your tasks across devices.</p>
     <div class="field"><label for="l-email">Email</label>
-      <input id="l-email" type="email" autocomplete="email" required></div>
-    <div class="field" id="codeField" hidden><label for="l-code">Code from the email</label>
-      <input id="l-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></div>
+      <input id="l-email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="l-pass">Password</label>
+      <input id="l-pass" type="password" autocomplete="current-password" required></div>
     <p class="msg ${message ? 'err' : ''}" id="l-msg" role="status">${esc(message || '')}</p>
-    <button class="btn primary" id="l-btn" type="submit" ${configured ? '' : 'disabled'}>Send code</button>
+    <button class="btn primary" id="l-btn" type="submit" ${configured ? '' : 'disabled'}>Sign in</button>
+    <button class="btn" id="l-forgot" type="button" style="border:0;background:transparent;color:var(--muted)">Forgot password?</button>
   </form>`;
 }
 
 function wireLogin(root) {
   const form = $('#loginForm', root);
-  const email = $('#l-email', root), code = $('#l-code', root), msg = $('#l-msg', root), btn = $('#l-btn', root);
-  let step = 'email';
-  db.getMeta('email').then((e) => { if (e && !email.value) email.value = e; }).catch(() => {});
+  const email = $('#l-email', root), pass = $('#l-pass', root), msg = $('#l-msg', root), btn = $('#l-btn', root);
+  db.getMeta('email').then((e) => { if (e && !email.value) { email.value = e; pass.focus(); } }).catch(() => {});
   const say = (text, err = false) => { msg.textContent = text; msg.classList.toggle('err', err); };
+  const validEmail = () => /^\S+@\S+\.\S+$/.test(email.value.trim());
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!navigator.onLine) return say("You're offline. Connect to the internet to sign in.", true);
+    if (!validEmail()) return say('Enter a valid email address.', true);
+    if (!pass.value) return say('Enter your password.', true);
     btn.disabled = true;
+    say('Signing in…');
     try {
-      if (step === 'email') {
-        const address = email.value.trim();
-        if (!/^\S+@\S+\.\S+$/.test(address)) { say('Enter a valid email address.', true); return; }
-        const { error } = await sb.auth.signInWithOtp({
-          email: address,
-          options: { emailRedirectTo: location.origin + location.pathname },
-        });
-        if (error) throw error;
-        step = 'code';
-        $('#codeField', root).hidden = false;
-        email.readOnly = true;
-        btn.textContent = 'Sign in';
-        say(`Code sent to ${address}. Enter it here, or tap the link in the email on this device.`);
-        code.focus();
-      } else {
-        const token = code.value.replace(/\s/g, '');
-        if (!/^\d{6,10}$/.test(token)) { say('Enter the number from the email.', true); return; }
-        const { error } = await sb.auth.verifyOtp({ email: email.value.trim(), token, type: 'email' });
-        if (error) throw error;
-        say('Signed in.');
-      }
+      const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+      if (error) throw error;
+      say('Signed in.');
     } catch (err) {
-      say(err?.message || 'Sign-in failed. Try again.', true);
+      say(err?.message === 'Invalid login credentials' ? 'Wrong email or password.' : (err?.message || 'Sign-in failed. Try again.'), true);
     } finally {
       btn.disabled = false;
     }
   });
+
+  $('#l-forgot', root).addEventListener('click', async () => {
+    if (!navigator.onLine) return say("You're offline. Connect to the internet first.", true);
+    if (!validEmail()) return say('Enter your email above first.', true);
+    const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: location.origin + location.pathname });
+    if (error) return say(error.message, true);
+    say('Check your email for a reset link. It opens this app in your browser, where you can choose a new password.');
+  });
+}
+
+// Opened from the reset link in the email.
+function openNewPasswordSheet() {
+  openLayer(`
+    <form class="sheet" id="pwSheet" role="dialog" aria-modal="true" aria-labelledby="pw-h" novalidate>
+      <h3 id="pw-h">Choose a new password</h3>
+      <div class="field"><label for="pw-new">New password</label>
+        <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></div>
+      <p class="msg" id="pw-msg" role="status">At least 8 characters.</p>
+      <div class="actions"><span class="spacer"></span><button class="btn primary" type="submit">Save password</button></div>
+    </form>`);
+  const form = $('#pwSheet');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = $('#pw-msg');
+    const password = $('#pw-new').value;
+    if (password.length < 8) { msg.textContent = 'Use at least 8 characters.'; msg.classList.add('err'); return; }
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) { msg.textContent = error.message; msg.classList.add('err'); return; }
+    closeSheet();
+    toast('Password changed');
+  });
+  setTimeout(() => $('#pw-new')?.focus(), 30);
 }
 
 function showLogin(message) {

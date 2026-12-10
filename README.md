@@ -17,8 +17,9 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
   - due later this week (weeks start Monday) and still in Backlog → **This week**
   - leftovers in Today and This week stay where they are.
   A task you move by hand stays put until the next day.
-- **Security.** Sign-in uses a one-time code sent to your email. Database rules (row-level security) let each
-  account read and write only its own rows. After you've created your account, switch off new sign-ups (step 4).
+- **Security.** You sign in with email and password. Database rules (row-level security) let each account
+  read and write only its own rows. Your account is created in the Supabase dashboard and public sign-ups
+  are switched off, so nobody else can register.
 
 ## One-time setup
 
@@ -30,22 +31,16 @@ Supabase → **Authentication → URL Configuration**:
 - **Site URL**: the address of your GitHub Pages site, e.g. `https://modiertos.github.io/personal-tracking.github.io/`
 - **Redirect URLs**: add the same address.
 
-### 3. Put the sign-in code into the email
-Supabase → **Authentication → Emails** (Email Templates) → **Magic Link**. Make sure the message contains
-`{{ .Token }}`, for example:
+### 3. Create your account
+Supabase → **Authentication → Users** → **Add user** → **Create new user**. Enter your email and a strong
+password, tick **Auto Confirm User**, and click **Create user**.
 
-```html
-<h2>Your Week Board code</h2>
-<p>Enter this code in the app: <strong>{{ .Token }}</strong></p>
-<p>Or <a href="{{ .ConfirmationURL }}">sign in with this link</a> on this device.</p>
-```
+### 4. Close sign-ups
+Supabase → **Authentication → Sign In / Providers** → turn off **Allow new users to sign up** → Save.
+Leave the **Email** provider itself enabled: that's what password sign-in uses.
 
-The code matters on phones: an app installed on the home screen doesn't share sign-in with the browser
-that opens email links, so typing the code is the reliable way to sign in there.
-
-### 4. Sign in once, then close sign-ups
-Open the app, sign in with your email. Then in Supabase → **Authentication → Sign In / Providers**
-turn off **Allow new users to sign up**. Your existing account keeps working; nobody else can create one.
+**Forgot your password?** Tap *Forgot password?* on the sign-in screen. The email link opens the app in
+your browser, where you choose a new one. This uses Supabase's standard email, so no template changes are needed.
 
 ### 5. Add the project key
 In [`js/config.js`](js/config.js), set `SUPABASE_KEY` to your project's **anon** (or **publishable**) key from
