@@ -73,12 +73,22 @@ function showBoard() {
   $('#loginView').hidden = true;
   $('#boardView').hidden = false;
   $('#fab').hidden = false;
+  document.body.classList.add('board-mode');
   if (ui.filter !== 'all' && !store.catById(ui.filter)) ui.filter = 'all';
   renderBoard();
   applyRules();
   scheduleMidnight();
   sync.syncNow();
-  if (isPhone()) requestAnimationFrame(() => $('#col-today')?.scrollIntoView({ block: 'nearest', inline: 'start' }));
+  if (isPhone()) requestAnimationFrame(() => goToLane('today', false));
+}
+
+// Phone: show one lane. Tabs and swipes both end up here.
+function goToLane(id, smooth = true) {
+  ui.active = id;
+  $$('[data-tab]').forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === id));
+  const b = $('#board');
+  const col = $(`#col-${id}`);
+  if (col) b.scrollTo({ left: col.offsetLeft - b.firstElementChild.offsetLeft, behavior: smooth ? 'smooth' : 'auto' });
 }
 
 async function applyRules() {
@@ -172,6 +182,7 @@ function openNewPasswordSheet() {
 
 function showLogin(message) {
   ui.view = 'login';
+  document.body.classList.remove('board-mode');
   $('#boardView').hidden = true;
   $('#fab').hidden = true;
   const v = $('#loginView');
@@ -214,6 +225,8 @@ function renderBoard() {
   const ae = document.activeElement;
   const keep = ae?.matches?.('.quick') ? { id: ae.id, value: ae.value, start: ae.selectionStart } : null;
   const drafts = Object.fromEntries($$('.quick').map((i) => [i.id, i.value]));
+  const board = $('#board');
+  const scroll = { left: board.scrollLeft, tops: Object.fromEntries($$('.col', board).map((c) => [c.id, c.scrollTop])) };
 
   $('#datehint').textContent = `${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })} · week ${isoWeek(d)}`;
 
@@ -238,6 +251,7 @@ function renderBoard() {
           <article class="card" draggable="true" data-id="${t.id}" style="--c:${catColor(cat)}" tabindex="0">
             <div class="t">${esc(t.title)}</div>
             <div class="meta">${cat ? `<span class="tag">${esc(cat.name)}</span>` : ''}${dueHTML(t, d)}${t.notes ? '<span class="has-notes" title="Has notes">≡</span>' : ''}</div>
+            <button class="move" type="button" data-move="${t.id}" aria-label="Move “${esc(t.title)}” to another lane" title="Move">⇄</button>
             <button class="done" type="button" data-done="${t.id}" aria-label="Mark “${esc(t.title)}” done" title="Done">✓</button>
           </article>`;
         }).join('') : `<div class="empty">${c.id === 'today' ? 'Nothing for today. Pull something from This week.' : 'No tasks here.'}</div>`}
@@ -245,6 +259,8 @@ function renderBoard() {
     </section>`;
   }).join('');
 
+  board.scrollLeft = scroll.left;
+  for (const [id, top] of Object.entries(scroll.tops)) { const c = document.getElementById(id); if (c) c.scrollTop = top; }
   for (const [id, v] of Object.entries(drafts)) { const el = document.getElementById(id); if (el) el.value = v; }
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.value; el.focus(); el.setSelectionRange(keep.start, keep.start); } }
 }
@@ -281,22 +297,81 @@ document.addEventListener('click', (e) => {
   if (f) { ui.filter = f.dataset.f; lsSet('wb.filter', ui.filter); return renderBoard(); }
 
   const tab = el.closest('[data-tab]');
-  if (tab) {
-    ui.active = tab.dataset.tab;
-    $(`#col-${ui.active}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
-    return renderBoard();
-  }
+  if (tab) return goToLane(tab.dataset.tab);
+
+  const mv = el.closest('[data-move]');
+  if (mv) return openMoveMenu(mv.dataset.move);
 
   const done = el.closest('[data-done]');
-  if (done) {
-    const t = store.tasks.get(done.dataset.done);
-    store.updateTask(t.id, { completed_at: new Date().toISOString() });
-    return toast(`Done: ${t.title}`, 'Undo', () => store.updateTask(t.id, { completed_at: null }));
-  }
+  if (done) return markDone(done.dataset.done);
 
   const card = el.closest('.card');
   if (card && !el.closest('#layer')) openTask(store.tasks.get(card.dataset.id));
 });
+
+function markDone(id) {
+  const t = store.tasks.get(id);
+  store.updateTask(id, { completed_at: new Date().toISOString() });
+  toast(`Done: ${t.title}`, 'Undo', () => store.updateTask(id, { completed_at: null }));
+}
+
+function moveTask(id, to) {
+  const t = store.tasks.get(id);
+  const before = { status: t.status, sort_key: t.sort_key };
+  store.updateTask(id, { status: to, sort_key: store.topSortKey(to) });
+  toast(`Moved to ${COLS.find((c) => c.id === to).name}`, 'Undo', () => store.updateTask(id, before));
+}
+
+// Phone: the ⇄ button or a long press opens this menu.
+function openMoveMenu(id) {
+  const t = store.tasks.get(id);
+  if (!t) return;
+  const order = ['today', 'week', 'backlog'].filter((s) => s !== t.status);
+  openLayer(`
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mv-h" id="moveSheet">
+      <h3 id="mv-h">${esc(t.title)}</h3>
+      <div class="menu">
+        ${order.map((s) => `<button class="btn primary" type="button" data-move-to="${s}">Move to ${COLS.find((c) => c.id === s).name}</button>`).join('')}
+        <button class="btn" type="button" data-menu="done">✓ Mark done</button>
+        <button class="btn" type="button" data-menu="edit">Edit</button>
+        <button class="btn" type="button" data-close>Cancel</button>
+      </div>
+    </div>`);
+  $('#moveSheet').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.hasAttribute('data-close')) return;
+    closeSheet();
+    if (b.dataset.moveTo) moveTask(id, b.dataset.moveTo);
+    else if (b.dataset.menu === 'done') markDone(id);
+    else if (b.dataset.menu === 'edit') openTask(store.tasks.get(id));
+  });
+}
+
+// Long press on a card (touch screens) opens the move menu.
+let press = null;
+$('#board').addEventListener('touchstart', (e) => {
+  const card = e.target.closest('.card');
+  if (!card || e.target.closest('button') || e.touches.length > 1) return;
+  const { clientX: x, clientY: y } = e.touches[0];
+  press = { x, y, fired: false };
+  press.timer = setTimeout(() => {
+    press.fired = true;
+    navigator.vibrate?.(15);
+    openMoveMenu(card.dataset.id);
+  }, 450);
+}, { passive: true });
+$('#board').addEventListener('touchmove', (e) => {
+  if (!press) return;
+  const { clientX: x, clientY: y } = e.touches[0];
+  if (Math.hypot(x - press.x, y - press.y) > 10) { clearTimeout(press.timer); press = null; }
+}, { passive: true });
+$('#board').addEventListener('touchend', (e) => {
+  if (!press) return;
+  clearTimeout(press.timer);
+  if (press.fired) e.preventDefault(); // don't also open the edit sheet
+  press = null;
+});
+$('#board').addEventListener('contextmenu', (e) => { if (e.target.closest('.card') && isPhone()) e.preventDefault(); });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#layer').innerHTML) return closeSheet();

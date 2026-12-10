@@ -89,6 +89,9 @@ h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
 .has-notes { color: var(--muted); }
 .done { grid-row: 1 / span 2; grid-column: 2; align-self: center; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--line); background: transparent; color: var(--muted); display: grid; place-items: center; font-size: 15px; padding: 0; }
 .done:hover { border-color: var(--accent); color: var(--accent); }
+.move { display: none; }
+.menu { display: flex; flex-direction: column; gap: 8px; }
+.menu .btn { padding-block: 12px; font-size: 1rem; }
 .drop-line { height: 3px; border-radius: 2px; background: var(--accent); }
 
 .fab { display: none; }
@@ -148,7 +151,16 @@ h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
   .board::-webkit-scrollbar { display: none; }
   .col { flex: 0 0 100%; scroll-snap-align: start; background: transparent; padding: 0; }
   .col-head, .quick { display: none; }
-  .done { width: 36px; height: 36px; }
+  .done { width: 36px; height: 36px; grid-column: 3; }
+
+  /* Each lane scrolls on its own, so switching lanes never lands mid-list. */
+  html { height: 100%; }
+  body.board-mode { height: 100%; overflow: hidden; padding-bottom: 0; }
+  body.board-mode #boardView { display: flex; flex-direction: column; height: 100%; }
+  .board { flex: 1; min-height: 0; align-items: stretch; }
+  .col { overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .card { grid-template-columns: 1fr auto auto; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .move { display: grid; place-items: center; grid-row: 1 / span 2; grid-column: 2; align-self: center; width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid var(--line); background: transparent; color: var(--muted); font-size: 16px; padding: 0; }
   .fab { display: grid; place-items: center; position: fixed; right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-fg); font-size: 28px; line-height: 1; box-shadow: 0 4px 14px rgba(0,0,0,.25); z-index: 10; }
   .scrim { place-items: end center; padding: 0; }
   .sheet { border-radius: 16px 16px 0 0; width: 100%; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
