@@ -1,0 +1,156 @@
+// In-memory state backed by IndexedDB. Every local change is written to the
+// device first and marked `dirty`; the sync module pushes dirty records later.
+
+import * as db from './db.js';
+import { nowISO } from './dates.js';
+
+export const tasks = new Map();
+export const cats = new Map();
+const maps = { tasks, categories: cats };
+
+const listeners = new Set();
+export const onChange = (fn) => listeners.add(fn);
+const emit = (local) => listeners.forEach((fn) => fn(local));
+
+const KEEP_DAYS = 30;
+
+export async function load() {
+  const [t, c] = await Promise.all([db.getAll('tasks'), db.getAll('categories')]);
+  t.forEach((x) => tasks.set(x.id, x));
+  c.forEach((x) => cats.set(x.id, x));
+  await prune();
+}
+
+// Forget completed/deleted items after 30 days (the server does the same).
+async function prune() {
+  const cutoff = Date.now() - KEEP_DAYS * 864e5;
+  for (const [store, map] of Object.entries(maps)) {
+    const gone = [];
+    for (const r of map.values()) {
+      const end = r.deleted_at || r.completed_at;
+      if (end && !r.dirty && Date.parse(end) < cutoff) { gone.push(r.id); map.delete(r.id); }
+    }
+    if (gone.length) await db.deleteMany(store, gone);
+  }
+}
+
+export async function reset() {
+  tasks.clear();
+  cats.clear();
+  await db.clearAll();
+  emit(false);
+}
+
+// ─── Queries ──────────────────────────────────────────────
+
+export const activeTasks = () => [...tasks.values()].filter((t) => !t.deleted_at && !t.completed_at);
+export const activeCats = () => [...cats.values()].filter((c) => !c.deleted_at).sort((a, b) => a.sort_key - b.sort_key);
+export const catById = (id) => { const c = id && cats.get(id); return c && !c.deleted_at ? c : null; };
+
+export const tasksIn = (status) =>
+  activeTasks().filter((t) => t.status === status).sort((a, b) => a.sort_key - b.sort_key || a.created_at.localeCompare(b.created_at));
+
+export const topSortKey = (status) => {
+  const list = tasksIn(status);
+  return list.length ? list[0].sort_key - 1 : 0;
+};
+
+export const pendingCount = () =>
+  [...tasks.values(), ...cats.values()].reduce((n, r) => n + (r.dirty ? 1 : 0), 0);
+
+export const dirtyRecords = (store) => [...maps[store].values()].filter((r) => r.dirty);
+
+// ─── Local changes ───────────────────────────────────────
+
+function write(store, rec) {
+  rec.updated_at = nowISO();
+  rec.dirty = 1;
+  maps[store].set(rec.id, rec);
+  db.putMany(store, [rec]).catch((e) => console.error('Saving on this device failed', e));
+  emit(true);
+  return rec;
+}
+
+export function createTask(fields) {
+  const now = nowISO();
+  return write('tasks', {
+    id: crypto.randomUUID(), title: '', notes: '', status: 'backlog', category_id: null, due_date: null,
+    sort_key: 0, completed_at: null, deleted_at: null, created_at: now, ...fields,
+  });
+}
+
+export function updateTask(id, patch) {
+  const t = tasks.get(id);
+  return t ? write('tasks', { ...t, ...patch }) : null;
+}
+
+export function createCat(fields) {
+  const last = activeCats().at(-1);
+  return write('categories', {
+    id: crypto.randomUUID(), name: 'New category', color: 'slate',
+    sort_key: last ? last.sort_key + 1 : 0, deleted_at: null, ...fields,
+  });
+}
+
+export function updateCat(id, patch) {
+  const c = cats.get(id);
+  return c ? write('categories', { ...c, ...patch }) : null;
+}
+
+// Default categories use fixed ids, so if two devices create them at the
+// same time they merge into one set instead of duplicating.
+const DEFAULT_CATS = [
+  ['8f1d3a00-0000-4000-8000-000000000001', 'Work', 'blue'],
+  ['8f1d3a00-0000-4000-8000-000000000002', 'Home', 'amber'],
+  ['8f1d3a00-0000-4000-8000-000000000003', 'Health', 'green'],
+  ['8f1d3a00-0000-4000-8000-000000000004', 'Errands', 'rose'],
+];
+export function seedCategoriesIfEmpty() {
+  if (cats.size) return false;
+  DEFAULT_CATS.forEach(([id, name, color], i) =>
+    write('categories', { id, name, color, sort_key: i, deleted_at: null }));
+  return true;
+}
+
+// ─── Sync support ────────────────────────────────────────
+
+// After a successful push: clear `dirty` unless the record changed again meanwhile.
+export async function markClean(store, pushed) {
+  const map = maps[store];
+  const changed = [];
+  for (const p of pushed) {
+    const cur = map.get(p.id);
+    if (cur && cur.dirty && cur.updated_at === p.updated_at) { cur.dirty = 0; changed.push(cur); }
+  }
+  if (changed.length) await db.putMany(store, changed);
+}
+
+const FIELDS = {
+  tasks: ['id', 'title', 'notes', 'status', 'category_id', 'due_date', 'sort_key', 'completed_at', 'created_at', 'updated_at', 'deleted_at'],
+  categories: ['id', 'name', 'color', 'sort_key', 'updated_at', 'deleted_at'],
+};
+export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
+
+const normTs = (v) => (v ? new Date(v).toISOString() : null);
+
+// Merge rows pulled from the server. Newer edit wins; unsynced local edits
+// that are newer than the server's copy are kept and pushed next time.
+export async function applyRemote(store, rows) {
+  const map = maps[store];
+  const changed = [];
+  for (const row of rows) {
+    const rec = Object.fromEntries(FIELDS[store].map((k) => [k, row[k] ?? null]));
+    for (const k of ['updated_at', 'deleted_at', 'completed_at', 'created_at']) if (k in rec) rec[k] = normTs(rec[k]);
+    if (store === 'tasks') rec.notes = rec.notes ?? '';
+    rec.dirty = 0;
+    const cur = map.get(rec.id);
+    if (cur && cur.dirty && Date.parse(cur.updated_at) > Date.parse(rec.updated_at)) continue;
+    map.set(rec.id, rec);
+    changed.push(rec);
+  }
+  if (changed.length) {
+    await db.putMany(store, changed);
+    emit(false);
+  }
+  return changed.length;
+}

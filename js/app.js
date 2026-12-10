@@ -1,0 +1,540 @@
+import { sb, configured } from './supabase-client.js';
+import * as store from './store.js';
+import * as sync from './sync.js';
+import * as db from './db.js';
+import { runDailyRules } from './rules.js';
+import { today, parseDay, weekStart, weekEnd, isoWeek, fmt, msUntilMidnight } from './dates.js';
+
+const COLS = [
+  { id: 'backlog', name: 'Backlog' },
+  { id: 'week', name: 'This week' },
+  { id: 'today', name: 'Today' },
+];
+const PALETTE = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'violet', 'slate'];
+
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+const catColor = (c) => (c ? `var(--c-${PALETTE.includes(c.color) ? c.color : 'slate'})` : 'transparent');
+
+const ui = { filter: lsGet('wb.filter') || 'all', active: 'today', view: null };
+
+// ─── Boot ────────────────────────────────────────────────
+
+async function boot() {
+  registerServiceWorker();
+  if (!configured) {
+    showLogin('This copy of the app is missing its Supabase key. Add it in js/config.js.');
+    return;
+  }
+  await store.load();
+  await sync.init();
+
+  store.onChange((local) => {
+    if (ui.view === 'board') renderBoard();
+    if (local) sync.schedule();
+    else sync.refreshStatus();
+  });
+  sync.onStatus(renderSync);
+
+  sb.auth.onAuthStateChange((event, session) => {
+    // Defer: Supabase recommends not awaiting other Supabase calls inside this callback.
+    setTimeout(() => {
+      if (event === 'SIGNED_IN' && session) onSignedIn(session);
+      if (event === 'SIGNED_OUT') sync.refreshStatus();
+    }, 0);
+  });
+
+  const knownUser = await db.getMeta('user_id');
+  let session = null;
+  try { ({ data: { session } } = await sb.auth.getSession()); } catch { /* offline */ }
+
+  if (session) await onSignedIn(session);
+  else if (knownUser) showBoard();   // signed in before: work offline, sync once signed in again
+  else showLogin();
+}
+
+async function onSignedIn(session) {
+  const prev = await db.getMeta('user_id');
+  if (prev && prev !== session.user.id) await store.reset();
+  await db.setMeta('user_id', session.user.id);
+  await db.setMeta('email', session.user.email);
+  closeSheet();
+  if (ui.view !== 'board') showBoard();
+  else sync.syncNow();
+}
+
+function showBoard() {
+  ui.view = 'board';
+  $('#loginView').hidden = true;
+  $('#boardView').hidden = false;
+  $('#fab').hidden = false;
+  if (ui.filter !== 'all' && !store.catById(ui.filter)) ui.filter = 'all';
+  renderBoard();
+  applyRules();
+  scheduleMidnight();
+  sync.syncNow();
+  if (isPhone()) requestAnimationFrame(() => $('#col-today')?.scrollIntoView({ block: 'nearest', inline: 'start' }));
+}
+
+async function applyRules() {
+  const moved = await runDailyRules();
+  renderBoard();
+  if (moved) toast(`${moved} task${moved > 1 ? 's' : ''} moved by due date`);
+}
+
+function scheduleMidnight() {
+  clearTimeout(scheduleMidnight.t);
+  scheduleMidnight.t = setTimeout(() => { applyRules(); scheduleMidnight(); }, msUntilMidnight());
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && ui.view === 'board') applyRules();
+});
+
+// ─── Sign in (email one-time code; the link in the email also works) ───
+
+function loginForm(message) {
+  return `
+  <form class="login" id="loginForm" novalidate>
+    <h1>Week Board</h1>
+    <p class="muted">Sign in with your email. You'll get a one-time code.</p>
+    <div class="field"><label for="l-email">Email</label>
+      <input id="l-email" type="email" autocomplete="email" required></div>
+    <div class="field" id="codeField" hidden><label for="l-code">Code from the email</label>
+      <input id="l-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></div>
+    <p class="msg ${message ? 'err' : ''}" id="l-msg" role="status">${esc(message || '')}</p>
+    <button class="btn primary" id="l-btn" type="submit" ${configured ? '' : 'disabled'}>Send code</button>
+  </form>`;
+}
+
+function wireLogin(root) {
+  const form = $('#loginForm', root);
+  const email = $('#l-email', root), code = $('#l-code', root), msg = $('#l-msg', root), btn = $('#l-btn', root);
+  let step = 'email';
+  db.getMeta('email').then((e) => { if (e && !email.value) email.value = e; }).catch(() => {});
+  const say = (text, err = false) => { msg.textContent = text; msg.classList.toggle('err', err); };
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!navigator.onLine) return say("You're offline. Connect to the internet to sign in.", true);
+    btn.disabled = true;
+    try {
+      if (step === 'email') {
+        const address = email.value.trim();
+        if (!/^\S+@\S+\.\S+$/.test(address)) { say('Enter a valid email address.', true); return; }
+        const { error } = await sb.auth.signInWithOtp({
+          email: address,
+          options: { emailRedirectTo: location.origin + location.pathname },
+        });
+        if (error) throw error;
+        step = 'code';
+        $('#codeField', root).hidden = false;
+        email.readOnly = true;
+        btn.textContent = 'Sign in';
+        say(`Code sent to ${address}. Enter it here, or tap the link in the email on this device.`);
+        code.focus();
+      } else {
+        const token = code.value.replace(/\s/g, '');
+        if (!/^\d{6,10}$/.test(token)) { say('Enter the number from the email.', true); return; }
+        const { error } = await sb.auth.verifyOtp({ email: email.value.trim(), token, type: 'email' });
+        if (error) throw error;
+        say('Signed in.');
+      }
+    } catch (err) {
+      say(err?.message || 'Sign-in failed. Try again.', true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function showLogin(message) {
+  ui.view = 'login';
+  $('#boardView').hidden = true;
+  $('#fab').hidden = true;
+  const v = $('#loginView');
+  v.hidden = false;
+  v.innerHTML = loginForm(message);
+  wireLogin(v);
+  if (configured) $('#l-email', v).focus();
+}
+
+function openLoginSheet() {
+  openLayer(`<div class="sheet">${loginForm()}<button class="btn" type="button" data-close>Not now</button></div>`);
+  const sheet = $('#layer .sheet');
+  $('.login', sheet).style.cssText = 'box-shadow:none;padding:0;width:100%';
+  wireLogin(sheet);
+}
+
+// ─── Board ───────────────────────────────────────────────
+
+function rangeLabel(id, d) {
+  if (id === 'today') return fmt(d);
+  if (id === 'week') return `${fmt(weekStart(d), { day: 'numeric', month: 'short' })} – ${fmt(weekEnd(d), { day: 'numeric', month: 'short' })}`;
+  return 'Anytime';
+}
+
+function dueHTML(t, d) {
+  if (!t.due_date) return '';
+  const due = parseDay(t.due_date);
+  if (due < d) return `<span class="due over">Overdue · ${fmt(due, { day: 'numeric', month: 'short' })}</span>`;
+  if (+due === +d) return '<span class="due today">Due today</span>';
+  return `<span class="due">${fmt(due)}</span>`;
+}
+
+const visible = (status) => store.tasksIn(status).filter((t) => ui.filter === 'all' || t.category_id === ui.filter);
+
+function renderBoard() {
+  if (ui.view !== 'board') return;
+  const d = today();
+
+  // Keep whatever the user is typing in a quick-add field across re-renders.
+  const ae = document.activeElement;
+  const keep = ae?.matches?.('.quick') ? { id: ae.id, value: ae.value, start: ae.selectionStart } : null;
+  const drafts = Object.fromEntries($$('.quick').map((i) => [i.id, i.value]));
+
+  $('#datehint').textContent = `${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })} · week ${isoWeek(d)}`;
+
+  const cats = store.activeCats();
+  $('#filters').innerHTML = [{ id: 'all', name: 'All' }, ...cats].map((c) =>
+    `<button class="chip" type="button" data-f="${c.id}" aria-pressed="${ui.filter === c.id}">${
+      c.id !== 'all' ? `<span class="sw" style="--c:${catColor(c)}"></span>` : ''}${esc(c.name)}</button>`).join('');
+
+  $('#tabs').innerHTML = COLS.map((c) =>
+    `<button type="button" role="tab" data-tab="${c.id}" aria-selected="${ui.active === c.id}">${c.name}<span class="count">${visible(c.id).length}</span></button>`).join('');
+
+  $('#board').innerHTML = COLS.map((c) => {
+    const list = visible(c.id);
+    return `
+    <section class="col" data-col="${c.id}" id="col-${c.id}" aria-label="${c.name}">
+      <div class="col-head"><h2>${c.name}</h2><span class="count">${list.length}</span><span class="range">${rangeLabel(c.id, d)}</span></div>
+      <input class="quick" id="quick-${c.id}" data-add="${c.id}" placeholder="+ Add to ${c.name.toLowerCase()}" autocomplete="off" enterkeyhint="done">
+      <div class="list" data-list="${c.id}">
+        ${list.length ? list.map((t) => {
+          const cat = store.catById(t.category_id);
+          return `
+          <article class="card" draggable="true" data-id="${t.id}" style="--c:${catColor(cat)}" tabindex="0">
+            <div class="t">${esc(t.title)}</div>
+            <div class="meta">${cat ? `<span class="tag">${esc(cat.name)}</span>` : ''}${dueHTML(t, d)}${t.notes ? '<span class="has-notes" title="Has notes">≡</span>' : ''}</div>
+            <button class="done" type="button" data-done="${t.id}" aria-label="Mark “${esc(t.title)}” done" title="Done">✓</button>
+          </article>`;
+        }).join('') : `<div class="empty">${c.id === 'today' ? 'Nothing for today. Pull something from This week.' : 'No tasks here.'}</div>`}
+      </div>
+    </section>`;
+  }).join('');
+
+  for (const [id, v] of Object.entries(drafts)) { const el = document.getElementById(id); if (el) el.value = v; }
+  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.value; el.focus(); el.setSelectionRange(keep.start, keep.start); } }
+}
+
+function renderSync(s) {
+  const btn = $('#sync');
+  const text = $('#synctext');
+  let state = s.state, label;
+  if (!s.online || state === 'offline') { state = 'offline'; label = s.pending ? `Offline · ${s.pending} pending` : 'Offline'; }
+  else if (state === 'signedout') label = 'Sign in to sync';
+  else if (state === 'syncing') label = 'Syncing…';
+  else if (state === 'error') label = 'Sync failed · retry';
+  else if (s.pending) { state = 'pending'; label = `${s.pending} pending`; }
+  else if (state === 'synced') label = 'Synced';
+  else label = 'Not synced yet';
+  btn.dataset.state = state;
+  text.textContent = label;
+  btn.title = s.error ? `Last error: ${s.error}` : s.lastSync ? `Last synced ${s.lastSync.toLocaleString()}` : '';
+}
+
+// ─── Events ──────────────────────────────────────────────
+
+document.addEventListener('click', (e) => {
+  const el = e.target;
+  if (el.closest('[data-close]')) return closeSheet();
+  if (el.closest('#sync')) {
+    if (sync.getStatus().state === 'signedout') return openLoginSheet();
+    return sync.syncNow();
+  }
+  if (el.closest('#settingsBtn')) return openSettings();
+  if (el.closest('#fab')) return openTask(null);
+
+  const f = el.closest('[data-f]');
+  if (f) { ui.filter = f.dataset.f; lsSet('wb.filter', ui.filter); return renderBoard(); }
+
+  const tab = el.closest('[data-tab]');
+  if (tab) {
+    ui.active = tab.dataset.tab;
+    $(`#col-${ui.active}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+    return renderBoard();
+  }
+
+  const done = el.closest('[data-done]');
+  if (done) {
+    const t = store.tasks.get(done.dataset.done);
+    store.updateTask(t.id, { completed_at: new Date().toISOString() });
+    return toast(`Done: ${t.title}`, 'Undo', () => store.updateTask(t.id, { completed_at: null }));
+  }
+
+  const card = el.closest('.card');
+  if (card && !el.closest('#layer')) openTask(store.tasks.get(card.dataset.id));
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#layer').innerHTML) return closeSheet();
+  if (e.key === 'Enter' && e.target.matches('.card')) return openTask(store.tasks.get(e.target.dataset.id));
+  if (e.key === 'Enter' && e.target.matches('[data-add]')) {
+    const input = e.target;
+    const title = input.value.trim();
+    if (!title) return;
+    const status = input.dataset.add;
+    store.createTask({ title, status, sort_key: store.topSortKey(status), category_id: ui.filter === 'all' ? null : ui.filter });
+    input.value = '';
+    $(`#quick-${status}`)?.focus();
+  }
+});
+
+// Swiping between lanes on a phone keeps the tabs in step.
+$('#board').addEventListener('scroll', () => {
+  const b = $('#board');
+  const id = COLS[Math.round(b.scrollLeft / Math.max(1, b.clientWidth))]?.id;
+  if (id && id !== ui.active) {
+    ui.active = id;
+    $$('[data-tab]').forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === id));
+  }
+}, { passive: true });
+
+// ─── Drag and drop (desktop) ─────────────────────────────
+
+let dragId = null;
+const dropLine = Object.assign(document.createElement('div'), { className: 'drop-line' });
+
+document.addEventListener('dragstart', (e) => {
+  const c = e.target.closest?.('.card');
+  if (!c) return;
+  dragId = c.dataset.id;
+  c.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragId);
+});
+document.addEventListener('dragend', () => {
+  $$('.dragging').forEach((c) => c.classList.remove('dragging'));
+  $$('.over').forEach((l) => l.classList.remove('over'));
+  dropLine.remove();
+  dragId = null;
+});
+document.addEventListener('dragover', (e) => {
+  const list = e.target.closest?.('[data-list]');
+  if (!list || !dragId) return;
+  e.preventDefault();
+  $$('.over').forEach((x) => x !== list && x.classList.remove('over'));
+  list.classList.add('over');
+  const after = $$('.card:not(.dragging)', list).find((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+  after ? list.insertBefore(dropLine, after) : list.appendChild(dropLine);
+});
+document.addEventListener('drop', (e) => {
+  const list = e.target.closest?.('[data-list]');
+  if (!list || !dragId) return;
+  e.preventDefault();
+  const status = list.dataset.list;
+  const order = [...list.children].filter((n) => n === dropLine || (n.classList.contains('card') && n.dataset.id !== dragId));
+  const i = order.indexOf(dropLine);
+  const prev = i > 0 ? store.tasks.get(order[i - 1].dataset.id) : null;
+  const next = i >= 0 && i < order.length - 1 ? store.tasks.get(order[i + 1].dataset.id) : null;
+  const sort_key = prev && next ? (prev.sort_key + next.sort_key) / 2 : prev ? prev.sort_key + 1 : next ? next.sort_key - 1 : 0;
+  const id = dragId;
+  dropLine.remove();
+  store.updateTask(id, { status, sort_key });
+});
+
+// ─── Sheets ──────────────────────────────────────────────
+
+function openLayer(html) {
+  $('#layer').innerHTML = `<div class="scrim" id="scrim">${html}</div>`;
+  $('#scrim').addEventListener('click', (e) => { if (e.target.id === 'scrim') closeSheet(); });
+}
+function closeSheet() { $('#layer').innerHTML = ''; }
+
+function openTask(task) {
+  const isNew = !task;
+  const draft = task ? { ...task } : { title: '', notes: '', category_id: ui.filter === 'all' ? null : ui.filter, due_date: null, status: ui.active };
+  const cats = store.activeCats();
+  openLayer(`
+    <form class="sheet" id="taskSheet" role="dialog" aria-modal="true" aria-labelledby="sh-h" novalidate>
+      <h3 id="sh-h">${isNew ? 'New task' : 'Edit task'}</h3>
+      <div class="field"><label for="f-title">Title</label><input id="f-title" required maxlength="500" value="${esc(draft.title)}" placeholder="What needs doing?" enterkeyhint="done"></div>
+      <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" placeholder="Optional">${esc(draft.notes)}</textarea></div>
+      <div class="row2">
+        <div class="field"><label for="f-cat">Category</label><select id="f-cat"><option value="">None</option>${
+          cats.map((c) => `<option value="${c.id}" ${draft.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="f-due">Due date</label><input type="date" id="f-due" value="${draft.due_date || ''}"></div>
+      </div>
+      <div class="field"><span class="lbl">${isNew ? 'Add to' : 'Move to'}</span>
+        <div class="seg" id="f-seg">${COLS.map((c) => `<button type="button" data-st="${c.id}" aria-pressed="${draft.status === c.id}">${c.name}</button>`).join('')}</div></div>
+      <div class="actions">
+        ${isNew ? '' : '<button type="button" class="btn danger" id="f-del">Delete</button>'}
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">${isNew ? 'Add task' : 'Save'}</button>
+      </div>
+    </form>`);
+
+  const sheet = $('#taskSheet');
+  let status = draft.status;
+  $$('[data-st]', sheet).forEach((b) => b.addEventListener('click', () => {
+    status = b.dataset.st;
+    $$('[data-st]', sheet).forEach((x) => x.setAttribute('aria-pressed', x === b));
+  }));
+
+  const del = $('#f-del', sheet);
+  del?.addEventListener('click', () => {
+    if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirm delete'; return; }
+    store.updateTask(task.id, { deleted_at: new Date().toISOString() });
+    closeSheet();
+    toast(`Deleted: ${task.title}`, 'Undo', () => store.updateTask(task.id, { deleted_at: null }));
+  });
+
+  sheet.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = $('#f-title').value.trim();
+    if (!title) return $('#f-title').focus();
+    const fields = {
+      title,
+      notes: $('#f-notes').value,
+      category_id: $('#f-cat').value || null,
+      due_date: $('#f-due').value || null,
+      status,
+    };
+    if (isNew) store.createTask({ ...fields, sort_key: store.topSortKey(status) });
+    else {
+      if (task.status !== status) fields.sort_key = store.topSortKey(status);
+      store.updateTask(task.id, fields);
+    }
+    closeSheet();
+  });
+
+  if (isNew || !isPhone()) setTimeout(() => $('#f-title')?.focus(), 30);
+}
+
+async function openSettings() {
+  const email = await db.getMeta('email');
+  openLayer(`
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="set-h" id="settingsSheet">
+      <div class="sheet-head"><h3 id="set-h">Settings</h3><span class="spacer"></span><button class="btn" type="button" data-close>Close</button></div>
+      <div class="section" style="border-top:0;padding-top:0">
+        <span class="lbl">Categories</span>
+        <div id="catList" style="display:flex;flex-direction:column;gap:14px"></div>
+        <div><button class="btn" type="button" id="addCat">+ Add category</button></div>
+      </div>
+      <div class="section">
+        <span class="lbl">Sync</span>
+        <p id="syncInfo" class="muted"></p>
+        <div><button class="btn" type="button" id="syncNow">Sync now</button></div>
+      </div>
+      <div class="section">
+        <span class="lbl">Account</span>
+        <p>${email ? `Signed in as <strong>${esc(email)}</strong>` : 'Not signed in'}</p>
+        <p id="signOutWarn" class="msg err" hidden></p>
+        <div><button class="btn danger" type="button" id="signOut" style="padding-inline:0">Sign out on this device</button></div>
+      </div>
+    </div>`);
+
+  const sheet = $('#settingsSheet');
+  const renderCats = () => {
+    $('#catList', sheet).innerHTML = store.activeCats().map((c) => `
+      <div class="catrow" data-cat="${c.id}">
+        <input value="${esc(c.name)}" maxlength="40" aria-label="Category name" data-cat-name="${c.id}">
+        <button class="cat-del" type="button" data-cat-del="${c.id}">Delete</button>
+        <div class="swatches" role="radiogroup" aria-label="Color">${PALETTE.map((p) =>
+          `<button class="swatch" type="button" data-cat-color="${c.id}" data-color="${p}" aria-pressed="${c.color === p}" aria-label="${p}" style="--c:var(--c-${p})"></button>`).join('')}</div>
+      </div>`).join('') || '<p class="muted">No categories yet.</p>';
+  };
+  const renderInfo = () => {
+    const s = sync.getStatus();
+    $('#syncInfo', sheet).textContent = [
+      s.lastSync ? `Last synced ${s.lastSync.toLocaleString()}.` : 'Not synced yet.',
+      s.pending ? `${s.pending} change${s.pending > 1 ? 's' : ''} waiting to sync.` : 'Everything on this device is synced.',
+    ].join(' ');
+  };
+  renderCats();
+  renderInfo();
+  const stop = sync.onStatus(() => { if (document.body.contains(sheet)) renderInfo(); else stop?.(); });
+
+  sheet.addEventListener('change', (e) => {
+    const id = e.target.dataset.catName;
+    if (!id) return;
+    const name = e.target.value.trim();
+    if (name) store.updateCat(id, { name }); else e.target.value = store.cats.get(id).name;
+  });
+  sheet.addEventListener('click', (e) => {
+    const sw = e.target.closest('[data-cat-color]');
+    if (sw) { store.updateCat(sw.dataset.catColor, { color: sw.dataset.color }); return renderCats(); }
+    const del = e.target.closest('[data-cat-del]');
+    if (del) {
+      if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirm'; return; }
+      store.updateCat(del.dataset.catDel, { deleted_at: new Date().toISOString() });
+      if (ui.filter === del.dataset.catDel) { ui.filter = 'all'; lsSet('wb.filter', 'all'); renderBoard(); }
+      return renderCats();
+    }
+    if (e.target.closest('#addCat')) {
+      const used = new Set(store.activeCats().map((c) => c.color));
+      store.createCat({ color: PALETTE.find((p) => !used.has(p)) || 'slate' });
+      renderCats();
+      const inputs = $$('[data-cat-name]', sheet);
+      inputs.at(-1)?.select();
+      return;
+    }
+    if (e.target.closest('#syncNow')) return sync.syncNow();
+    const out = e.target.closest('#signOut');
+    if (out) {
+      const pending = store.pendingCount();
+      if (!out.classList.contains('armed')) {
+        out.classList.add('armed');
+        out.style.paddingInline = '14px';
+        out.textContent = 'Confirm sign out';
+        const warn = $('#signOutWarn', sheet);
+        warn.hidden = false;
+        warn.textContent = pending
+          ? `${pending} change${pending > 1 ? 's' : ''} haven't synced yet and will be lost. Connect to the internet and sync first to keep them.`
+          : 'Your tasks are saved online. They will download again when you sign back in.';
+        warn.classList.toggle('err', pending > 0);
+        return;
+      }
+      signOut();
+    }
+  });
+}
+
+async function signOut() {
+  try { await sb.auth.signOut({ scope: 'local' }); } catch { /* offline is fine */ }
+  await store.reset();
+  closeSheet();
+  showLogin();
+}
+
+// ─── Toast ───────────────────────────────────────────────
+
+let toastTimer;
+function toast(message, actionLabel, action) {
+  const host = $('#toastHost');
+  clearTimeout(toastTimer);
+  host.innerHTML = `<div class="toast" role="status"><span></span>${actionLabel ? `<button type="button">${esc(actionLabel)}</button>` : ''}</div>`;
+  $('span', host).textContent = message;
+  $('button', host)?.addEventListener('click', () => { host.innerHTML = ''; action?.(); });
+  toastTimer = setTimeout(() => { host.innerHTML = ''; }, 5000);
+}
+
+// ─── Offline support ─────────────────────────────────────
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker failed', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) toast('A new version is ready', 'Reload', () => location.reload());
+  });
+}
+
+boot().catch((e) => {
+  console.error(e);
+  document.body.insertAdjacentHTML('afterbegin', `<p class="msg err" style="padding:16px">The app failed to start: ${esc(e?.message || e)}</p>`);
+});

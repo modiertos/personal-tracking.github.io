@@ -1,0 +1,123 @@
+-- Week Board database schema.
+-- Run once in Supabase: Dashboard → SQL Editor → New query → paste this file → Run.
+-- Safe to re-run: it only creates what is missing and replaces the functions.
+
+-- ─── Tables ────────────────────────────────────────────────────────────────
+
+create table if not exists public.categories (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  name              text not null check (char_length(name) between 1 and 40),
+  color             text not null,
+  sort_key          double precision not null default 0,
+  updated_at        timestamptz not null,          -- set by the device that made the change
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),  -- set by the server, used for pulling changes
+  primary key (user_id, id)
+);
+
+create table if not exists public.tasks (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  title             text not null check (char_length(title) between 1 and 500),
+  notes             text not null default '',
+  status            text not null check (status in ('backlog', 'week', 'today')),
+  category_id       uuid,
+  due_date          date,
+  sort_key          double precision not null default 0,
+  completed_at      timestamptz,
+  created_at        timestamptz not null,
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+
+create index if not exists tasks_pull_idx      on public.tasks      (user_id, server_updated_at);
+create index if not exists categories_pull_idx on public.categories (user_id, server_updated_at);
+
+-- Stamp every write with the server's clock, so devices can ask "what changed since X".
+create or replace function public.touch_server_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.server_updated_at := clock_timestamp();
+  return new;
+end $$;
+
+drop trigger if exists tasks_touch on public.tasks;
+create trigger tasks_touch before insert or update on public.tasks
+  for each row execute function public.touch_server_updated_at();
+
+drop trigger if exists categories_touch on public.categories;
+create trigger categories_touch before insert or update on public.categories
+  for each row execute function public.touch_server_updated_at();
+
+-- ─── Security: each signed-in user sees and changes only their own rows ───
+
+alter table public.tasks      enable row level security;
+alter table public.categories enable row level security;
+
+drop policy if exists "own tasks" on public.tasks;
+create policy "own tasks" on public.tasks for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+drop policy if exists "own categories" on public.categories;
+create policy "own categories" on public.categories for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+revoke all on public.tasks, public.categories from anon;
+grant select, insert, update, delete on public.tasks, public.categories to authenticated;
+
+-- ─── Sync: push a batch of local changes ──────────────────────────────────
+-- Each row is written only if it is newer than what the server has ("last write wins").
+-- Runs with the caller's permissions, so the row-level security above still applies.
+
+create or replace function public.push_changes(p_tasks jsonb, p_categories jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into categories (user_id, id, name, color, sort_key, updated_at, deleted_at)
+  select uid, r.id, r.name, r.color, r.sort_key, r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_categories, '[]'::jsonb))
+       as r(id uuid, name text, color text, sort_key double precision,
+            updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    name = excluded.name, color = excluded.color, sort_key = excluded.sort_key,
+    updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where categories.updated_at < excluded.updated_at;
+
+  insert into tasks (user_id, id, title, notes, status, category_id, due_date, sort_key,
+                     completed_at, created_at, updated_at, deleted_at)
+  select uid, r.id, r.title, coalesce(r.notes, ''), r.status, r.category_id, r.due_date, r.sort_key,
+         r.completed_at, r.created_at, r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_tasks, '[]'::jsonb))
+       as r(id uuid, title text, notes text, status text, category_id uuid, due_date date,
+            sort_key double precision, completed_at timestamptz, created_at timestamptz,
+            updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    title = excluded.title, notes = excluded.notes, status = excluded.status,
+    category_id = excluded.category_id, due_date = excluded.due_date, sort_key = excluded.sort_key,
+    completed_at = excluded.completed_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where tasks.updated_at < excluded.updated_at;
+
+  -- Housekeeping: completed and deleted items are kept 30 days, then removed for good.
+  delete from tasks
+   where user_id = uid and coalesce(deleted_at, completed_at) < now() - interval '30 days';
+  delete from categories
+   where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_changes(jsonb, jsonb) from public, anon;
+grant execute on function public.push_changes(jsonb, jsonb) to authenticated;
+
+-- Let the API see the new function right away.
+notify pgrst, 'reload schema';
