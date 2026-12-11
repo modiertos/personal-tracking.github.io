@@ -9,7 +9,7 @@ import * as db from './db.js';
 const PAGE = 500;
 const OVERLAP_MS = 60_000; // re-read the last minute each time; merging is idempotent
 
-let status = { state: 'idle', lastSync: null, error: null };
+let status = { state: 'idle', lastSync: null, error: null, warning: null };
 const listeners = new Set();
 export const onStatus = (fn) => { listeners.add(fn); fn(getStatus()); return () => listeners.delete(fn); };
 export const getStatus = () => ({ ...status, pending: store.pendingCount(), online: navigator.onLine });
@@ -37,6 +37,7 @@ export async function syncNow() {
 
   running = true;
   set({ state: 'syncing', error: null });
+  let warning = null;
   try {
     // 1. Push
     const pt = store.dirtyRecords('tasks').map((r) => store.toServer('tasks', r));
@@ -53,12 +54,14 @@ export async function syncNow() {
     await store.markClean('categories', pc);
     await store.markClean('culture', pk);
 
-    // Daily checks have their own function; until the database has it, keep them on the device.
+    // Daily checks have their own function. A problem there must never block tasks:
+    // keep the ticks on this device and say why.
     const pd = store.dirtyRecords('checks').map((r) => store.toServer('checks', r));
     if (pd.length) {
       const { error } = await sb.rpc('push_checks', { p_checks: pd });
-      if (error && error.code !== 'PGRST202') throw error;
       if (!error) await store.markClean('checks', pd);
+      else if (error.code === 'PGRST202') warning = 'Daily buttons are saved on this device only: the database update for them (supabase/schema.sql) has not been run yet.';
+      else warning = `Daily buttons could not sync: ${error.message}`;
     }
 
     // 2. Pull
@@ -71,7 +74,10 @@ export async function syncNow() {
         if (after) q = q.gt('server_updated_at', after);
         const { data, error } = await q;
         // The culture table arrives with a database update; until it exists, sync the rest.
-        if (error && table !== 'tasks' && table !== 'categories' && (error.code === 'PGRST205' || error.code === '42P01')) break;
+        if (error && table !== 'tasks' && table !== 'categories') {
+          if (error.code !== 'PGRST205' && error.code !== '42P01') warning = `Could not download ${table}: ${error.message}`;
+          break;
+        }
         if (error) throw error;
         await store.applyRemote(local, data);
         for (const r of data) if (!newest || Date.parse(r.server_updated_at) > Date.parse(newest)) newest = r.server_updated_at;
@@ -85,7 +91,7 @@ export async function syncNow() {
 
     const now = new Date();
     await db.setMeta('last_sync', now.toISOString());
-    set({ state: 'synced', lastSync: now });
+    set({ state: 'synced', lastSync: now, warning });
   } catch (e) {
     console.warn('Sync failed', e);
     set({ state: navigator.onLine ? 'error' : 'offline', error: e?.message || String(e) });

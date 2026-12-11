@@ -416,7 +416,9 @@ document.addEventListener('click', (e) => {
   const el = e.target;
   if (el.closest('[data-close]')) return closeSheet();
   if (el.closest('#sync')) {
-    if (sync.getStatus().state === 'signedout') return openLoginSheet();
+    const s = sync.getStatus();
+    if (s.state === 'signedout') return openLoginSheet();
+    if (s.error || s.warning) toast(s.error ? `Sync failed: ${s.error}` : s.warning);
     return sync.syncNow();
   }
   const nav = el.closest('[data-nav]');
@@ -704,7 +706,9 @@ async function openSettings() {
     $('#syncInfo', sheet).textContent = [
       s.lastSync ? `Last synced ${s.lastSync.toLocaleString()}.` : 'Not synced yet.',
       s.pending ? `${s.pending} change${s.pending > 1 ? 's' : ''} waiting to sync.` : 'Everything on this device is synced.',
-    ].join(' ');
+      s.error ? `Last sync failed: ${s.error}` : '',
+      s.warning || '',
+    ].filter(Boolean).join(' ');
   };
   renderCats();
   renderInfo();

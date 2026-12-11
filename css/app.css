@@ -168,7 +168,7 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 /* Toast */
 #toastHost { position: fixed; left: 0; right: 0; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); display: flex; justify-content: center; pointer-events: none; z-index: 30; padding-inline: 16px; }
 .toast { pointer-events: auto; background: var(--fg); color: var(--bg); border-radius: 10px; padding: 10px 12px 10px 16px; display: flex; gap: 14px; align-items: center; box-shadow: var(--shadow); max-width: 100%; }
-.toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast span { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .toast button { background: transparent; border: 0; color: var(--bg); font-weight: 700; text-decoration: underline; padding: 4px; }
 
 @media (max-width: 760px) {
