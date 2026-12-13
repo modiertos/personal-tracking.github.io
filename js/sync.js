@@ -72,17 +72,23 @@ export async function syncNow() {
     if (warn.length) warning = warn.join(' ');
 
     // 2. Pull
-    const since = await db.getMeta('last_pull');
-    const after = since ? new Date(Date.parse(since) - OVERLAP_MS).toISOString() : null;
-    let newest = since || null;
+    // Each table remembers its own "downloaded up to" time. A table this device has never
+    // downloaded (e.g. a section added in a later version) is fetched in full the first time.
+    const legacy = await db.getMeta('last_pull');   // older versions kept one time for all tables
     for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks'], ['checklist_items', 'checklist']]) {
+      const key = `last_pull:${table}`;
+      const since = (await db.getMeta(key)) ?? (table === 'tasks' || table === 'categories' ? legacy : null) ?? null;
+      const after = since ? new Date(Date.parse(since) - OVERLAP_MS).toISOString() : null;
+      let newest = since;
+      let ok = true;
       for (let from = 0; ; from += PAGE) {
         let q = sb.from(table).select('*').order('server_updated_at', { ascending: true }).range(from, from + PAGE - 1);
         if (after) q = q.gt('server_updated_at', after);
         const { data, error } = await q;
-        // The culture table arrives with a database update; until it exists, sync the rest.
+        // Newer tables arrive with a database update; until they exist, sync the rest.
         if (error && table !== 'tasks' && table !== 'categories') {
           if (error.code !== 'PGRST205' && error.code !== '42P01') warning = [warning, `Could not download ${table}: ${error.message}`].filter(Boolean).join(' ');
+          ok = false;
           break;
         }
         if (error) throw error;
@@ -90,8 +96,8 @@ export async function syncNow() {
         for (const r of data) if (!newest || Date.parse(r.server_updated_at) > Date.parse(newest)) newest = r.server_updated_at;
         if (data.length < PAGE) break;
       }
+      if (ok && newest && newest !== since) await db.setMeta(key, newest);
     }
-    if (newest) await db.setMeta('last_pull', newest);
 
     // 3. First run on a fresh account: create the starter categories.
     if (store.seedCategoriesIfEmpty()) again = true;
