@@ -34,6 +34,11 @@
       <main class="board" id="board"></main>
     </div>
 
+    <div class="pane" id="listsPane" hidden>
+      <div class="kinds" id="listTabs" role="tablist" aria-label="Checklists"></div>
+      <main class="clist" id="llist"></main>
+    </div>
+
     <div class="pane" id="culturePane" hidden>
       <div class="kinds" id="kinds" role="tablist" aria-label="Culture lists"></div>
       <main class="clist" id="clist"></main>
@@ -44,6 +49,10 @@
     <button type="button" data-nav="board" aria-current="page">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>
       <span>Board</span>
+    </button>
+    <button type="button" data-nav="lists">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 2 2 4-4"/><path d="m3 14 2 2 4-4"/><path d="M13 6h8"/><path d="M13 14h8"/><path d="M13 20h8"/></svg>
+      <span>Lists</span>
     </button>
     <button type="button" data-nav="culture">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5a2.5 2.5 0 0 0 0 5H19"/><path d="M9 7h6"/></svg>

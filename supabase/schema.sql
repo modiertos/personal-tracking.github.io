@@ -235,5 +235,64 @@ end $$;
 revoke all on function public.push_checks(jsonb) from public, anon;
 grant execute on function public.push_checks(jsonb) to authenticated;
 
+-- ─── Checklists (groceries, big shopping, travel) ─────────────────────────
+
+create table if not exists public.checklist_items (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  list              text not null check (char_length(list) <= 40),
+  title             text not null check (char_length(title) between 1 and 500),
+  checked           boolean not null default false,
+  sort_key          double precision not null default 0,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists checklist_pull_idx on public.checklist_items (user_id, server_updated_at);
+
+drop trigger if exists checklist_touch on public.checklist_items;
+create trigger checklist_touch before insert or update on public.checklist_items
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.checklist_items enable row level security;
+drop policy if exists "own checklist" on public.checklist_items;
+create policy "own checklist" on public.checklist_items for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.checklist_items from anon;
+grant select, insert, update, delete on public.checklist_items to authenticated;
+
+create or replace function public.push_checklist(p_items jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into checklist_items (user_id, id, list, title, checked, sort_key, created_at, updated_at, deleted_at)
+  select uid, r.id, r.list, r.title, coalesce(r.checked, false), coalesce(r.sort_key, 0),
+         coalesce(r.created_at, now()), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_items, '[]'::jsonb))
+       as r(id uuid, list text, title text, checked boolean, sort_key double precision,
+            created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    list = excluded.list, title = excluded.title, checked = excluded.checked, sort_key = excluded.sort_key,
+    updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where checklist_items.updated_at < excluded.updated_at;
+
+  -- Forget deleted items after 30 days.
+  delete from checklist_items where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_checklist(jsonb) from public, anon;
+grant execute on function public.push_checklist(jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

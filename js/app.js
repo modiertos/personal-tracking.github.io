@@ -28,6 +28,12 @@ const KINDS = [
   { id: 'music', name: 'Music', add: 'Add music' },
 ];
 
+const LISTS = [
+  { id: 'groceries', name: 'Groceries', add: 'Add groceries', doneLabel: 'In the basket' },
+  { id: 'big', name: 'Big shopping', add: 'Add something to buy', doneLabel: 'Bought' },
+  { id: 'travel', name: 'Travel', add: 'Add something to pack', doneLabel: 'Packed' },
+];
+
 // Daily routine. The day turns over at 4:00, so late-evening ticks count for the evening before.
 const DAILY = [
   { period: 'Morning', items: [['am-health', 'Health'], ['am-cat', 'Cat'], ['am-bp', 'Blood pressure']] },
@@ -40,7 +46,8 @@ const readFilters = () => { try { return new Set(JSON.parse(lsGet('wb.filters') 
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
   active: 'today',                              // lane shown on phones
-  section: lsGet('wb.section') === 'culture' ? 'culture' : 'board',
+  section: ['culture', 'lists'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
+  list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
   kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
   view: null,
 };
@@ -59,7 +66,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { renderDaily(); renderBoard(); renderCulture(); }
+    if (ui.view === 'board') { renderDaily(); renderBoard(); renderCulture(); renderLists(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -113,12 +120,14 @@ function showSection(name) {
   lsSet('wb.section', name);
   $('#boardPane').hidden = name !== 'board';
   $('#culturePane').hidden = name !== 'culture';
-  $('#viewTitle').textContent = name === 'culture' ? 'Culture' : 'Week Board';
-  $('#fab').setAttribute('aria-label', name === 'culture' ? 'Add to culture list' : 'Add task');
+  $('#listsPane').hidden = name !== 'lists';
+  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists' }[name] || 'Week Board';
+  $('#fab').setAttribute('aria-label', { culture: 'Add to culture list', lists: 'Add to checklist' }[name] || 'Add task');
   $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   renderDaily();
   renderBoard();
   renderCulture();
+  renderLists();
 }
 
 function renderDaily() {
@@ -394,6 +403,98 @@ function openCulture(item) {
   if (isNew || !isPhone()) setTimeout(() => $('#c-title')?.focus(), 30);
 }
 
+// ─── Checklists ──────────────────────────────────────────
+
+function renderLists() {
+  if (ui.view !== 'board' || ui.section !== 'lists') return;
+  const ae = document.activeElement;
+  const typing = ae?.id === 'lquick' ? { value: ae.value, start: ae.selectionStart } : null;
+  const draft = typing ? typing.value : ($('#lquick')?.dataset.ladd === ui.list ? $('#lquick').value : '');
+  const scrollTop = $('#llist').scrollTop;
+
+  $('#listTabs').innerHTML = LISTS.map((l) =>
+    `<button class="chip" type="button" role="tab" data-ltab="${l.id}" aria-selected="${ui.list === l.id}" aria-pressed="${ui.list === l.id}">${l.name}<span class="count">${store.listTodo(l.id).length}</span></button>`).join('');
+
+  const list = LISTS.find((l) => l.id === ui.list);
+  const todo = store.listTodo(list.id);
+  const done = store.listDone(list.id);
+  const row = (i) => `
+      <li class="litem${i.checked ? ' checked' : ''}" data-lid="${i.id}">
+        <button class="ltoggle" type="button" data-ltoggle="${i.id}" aria-pressed="${i.checked}">
+          <span class="box" aria-hidden="true"></span><span class="t">${esc(i.title)}</span>
+        </button>
+        <button class="ledit" type="button" data-ledit="${i.id}" aria-label="Edit “${esc(i.title)}”" title="Edit">✎</button>
+      </li>`;
+  $('#llist').innerHTML = `
+    <input class="quick cquick" id="lquick" data-ladd="${list.id}" placeholder="+ ${list.add}" autocomplete="off" enterkeyhint="done">
+    ${todo.length ? `<ul class="litems">${todo.map(row).join('')}</ul>`
+      : `<p class="empty">${done.length ? 'All done here.' : 'Nothing on this list yet.'}</p>`}
+    ${done.length ? `
+      <div class="ldone-head"><span>${list.doneLabel} · ${done.length}</span><span class="spacer"></span>
+        <button class="btn small" type="button" data-lact="uncheck">Uncheck all</button>
+        <button class="btn small" type="button" data-lact="clear">Remove checked</button>
+      </div>
+      <ul class="litems">${done.map(row).join('')}</ul>` : ''}`;
+
+  const input = $('#lquick');
+  input.value = draft;
+  if (typing) { input.focus(); input.setSelectionRange(typing.start, typing.start); }
+  $('#llist').scrollTop = scrollTop;
+}
+
+function toggleListItem(id) {
+  const i = store.checklist.get(id);
+  if (i) store.updateListItem(id, { checked: !i.checked });
+}
+
+// Uncheck all (reuse the list, e.g. for the next trip) or remove the checked items.
+function listAction(kind) {
+  const done = store.listDone(ui.list);
+  if (!done.length) return;
+  const ids = done.map((i) => i.id);
+  const n = ids.length;
+  if (kind === 'uncheck') {
+    ids.forEach((id) => store.updateListItem(id, { checked: false }));
+    toast(`Unchecked ${n} item${n > 1 ? 's' : ''}`, 'Undo', () => ids.forEach((id) => store.updateListItem(id, { checked: true })));
+  } else {
+    const at = new Date().toISOString();
+    ids.forEach((id) => store.updateListItem(id, { deleted_at: at }));
+    toast(`Removed ${n} item${n > 1 ? 's' : ''}`, 'Undo', () => ids.forEach((id) => store.updateListItem(id, { deleted_at: null })));
+  }
+}
+
+function openListItem(item) {
+  openLayer(`
+    <form class="sheet" id="listSheet" role="dialog" aria-modal="true" aria-labelledby="ls-h" novalidate>
+      <h3 id="ls-h">Edit</h3>
+      <div class="field"><label for="l-title">Item</label><input id="l-title" required maxlength="500" value="${esc(item.title)}" enterkeyhint="done"></div>
+      <div class="field"><label for="l-list">List</label><select id="l-list">${
+        LISTS.map((l) => `<option value="${l.id}" ${item.list === l.id ? 'selected' : ''}>${l.name}</option>`).join('')}</select></div>
+      <div class="actions">
+        <button type="button" class="btn danger" id="l-del">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>`);
+  const sheet = $('#listSheet');
+  $('#l-del', sheet).addEventListener('click', () => {
+    store.updateListItem(item.id, { deleted_at: new Date().toISOString() });
+    closeSheet();
+    toast(`Deleted: ${item.title}`, 'Undo', () => store.updateListItem(item.id, { deleted_at: null }));
+  });
+  sheet.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = $('#l-title').value.trim();
+    if (!title) return $('#l-title').focus();
+    const fields = { title, list: $('#l-list').value };
+    if (fields.list !== item.list) { const last = store.listItems(fields.list).at(-1); fields.sort_key = last ? last.sort_key + 1 : 0; }
+    store.updateListItem(item.id, fields);
+    closeSheet();
+  });
+  if (!isPhone()) setTimeout(() => $('#l-title')?.focus(), 30);
+}
+
 function renderSync(s) {
   const btn = $('#sync');
   const text = $('#synctext');
@@ -423,7 +524,19 @@ document.addEventListener('click', (e) => {
   }
   const nav = el.closest('[data-nav]');
   if (nav) return nav.dataset.nav === 'settings' ? openSettings() : showSection(nav.dataset.nav);
-  if (el.closest('#fab')) return ui.section === 'culture' ? openCulture(null) : openTask(null);
+  if (el.closest('#fab')) {
+    if (ui.section === 'lists') { $('#llist').scrollTop = 0; return $('#lquick')?.focus(); }
+    return ui.section === 'culture' ? openCulture(null) : openTask(null);
+  }
+
+  const ltab = el.closest('[data-ltab]');
+  if (ltab) { ui.list = ltab.dataset.ltab; lsSet('wb.list', ui.list); $('#llist').scrollTop = 0; return renderLists(); }
+  const ltoggle = el.closest('[data-ltoggle]');
+  if (ltoggle) return toggleListItem(ltoggle.dataset.ltoggle);
+  const ledit = el.closest('[data-ledit]');
+  if (ledit) return openListItem(store.checklist.get(ledit.dataset.ledit));
+  const lact = el.closest('[data-lact]');
+  if (lact) return listAction(lact.dataset.lact);
 
   const chk = el.closest('[data-check]');
   if (chk) { store.toggleCheck(routineDay(), chk.dataset.check); return; }
@@ -526,12 +639,21 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#layer').innerHTML) return closeSheet();
   if (e.key === 'Enter' && e.target.matches('.card')) return openTask(store.tasks.get(e.target.dataset.id));
   if (e.key === 'Enter' && e.target.matches('.citem')) return openCulture(store.culture.get(e.target.dataset.cid));
+  if (e.key === 'Enter' && e.target.matches('[data-ladd]')) {
+    const input = e.target;
+    const title = input.value.trim();
+    if (!title) return;
+    input.value = '';   // clear first: saving re-draws the list, which keeps whatever is typed
+    store.createListItem({ title, list: input.dataset.ladd });
+    $('#lquick')?.focus();
+    return;
+  }
   if (e.key === 'Enter' && e.target.matches('[data-cadd]')) {
     const input = e.target;
     const title = input.value.trim();
     if (!title) return;
-    store.createCulture({ title, kind: input.dataset.cadd });
     input.value = '';
+    store.createCulture({ title, kind: input.dataset.cadd });
     $('#cquick')?.focus();
     return;
   }
@@ -540,8 +662,8 @@ document.addEventListener('keydown', (e) => {
     const title = input.value.trim();
     if (!title) return;
     const status = input.dataset.add;
-    store.createTask({ title, status, sort_key: store.topSortKey(status), category_id: singleFilter() });
     input.value = '';
+    store.createTask({ title, status, sort_key: store.topSortKey(status), category_id: singleFilter() });
     $(`#quick-${status}`)?.focus();
   }
 });
@@ -712,8 +834,9 @@ async function openSettings() {
     ].filter(Boolean).join(' ');
     // Name what is waiting, so a stuck change can be recognised.
     const label = (store_, r) => store_ === 'checks' ? `Daily button ${r.day} ${r.item}`
-      : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”` : `Task “${r.title}”`;
-    const waiting = ['tasks', 'categories', 'culture', 'checks'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+      : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”`
+      : store_ === 'checklist' ? `Checklist “${r.title}”` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();

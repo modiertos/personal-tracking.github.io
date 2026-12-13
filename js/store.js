@@ -8,7 +8,8 @@ export const tasks = new Map();
 export const cats = new Map();
 export const culture = new Map();
 export const checks = new Map();
-const maps = { tasks, categories: cats, culture, checks };
+export const checklist = new Map();
+const maps = { tasks, categories: cats, culture, checks, checklist };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -17,8 +18,9 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c, k, d] = await Promise.all([db.getAll('tasks'), db.getAll('categories'), db.getAll('culture'), db.getAll('checks')]);
+  const [t, c, k, d, l] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist'].map((s) => db.getAll(s)));
   d.forEach((x) => checks.set(x.id, x));
+  l.forEach((x) => checklist.set(x.id, x));
   t.forEach((x) => tasks.set(x.id, x));
   c.forEach((x) => cats.set(x.id, x));
   k.forEach((x) => culture.set(x.id, x));
@@ -43,6 +45,7 @@ export async function reset() {
   cats.clear();
   culture.clear();
   checks.clear();
+  checklist.clear();
   await db.clearAll();
   emit(false);
 }
@@ -62,7 +65,7 @@ export const topSortKey = (status) => {
 };
 
 export const pendingCount = () =>
-  [...tasks.values(), ...cats.values(), ...culture.values(), ...checks.values()].reduce((n, r) => n + (r.dirty ? 1 : 0), 0);
+  Object.values(maps).reduce((n, m) => { for (const r of m.values()) if (r.dirty) n++; return n; }, 0);
 
 export const isChecked = (day, item) => Boolean(checks.get(`${day}:${item}`)?.done);
 export function toggleCheck(day, item) {
@@ -74,6 +77,26 @@ export function toggleCheck(day, item) {
 export const cultureIn = (kind) =>
   [...culture.values()].filter((c) => c.kind === kind && !c.deleted_at && !c.done_at)
     .sort((a, b) => a.sort_key - b.sort_key || a.created_at.localeCompare(b.created_at));
+
+// Checklist items: unchecked first (in their order), then checked ones.
+export const listItems = (list) =>
+  [...checklist.values()].filter((i) => i.list === list && !i.deleted_at)
+    .sort((a, b) => a.sort_key - b.sort_key || a.created_at.localeCompare(b.created_at));
+export const listTodo = (list) => listItems(list).filter((i) => !i.checked);
+export const listDone = (list) => listItems(list).filter((i) => i.checked);
+
+export function createListItem(fields) {
+  const items = listItems(fields.list);
+  return write('checklist', {
+    id: crypto.randomUUID(), list: 'groceries', title: '', checked: false, deleted_at: null,
+    created_at: nowISO(), sort_key: items.length ? items.at(-1).sort_key + 1 : 0, ...fields,
+  });
+}
+
+export function updateListItem(id, patch) {
+  const i = checklist.get(id);
+  return i ? write('checklist', { ...i, ...patch }) : null;
+}
 
 export const dirtyRecords = (store) => [...maps[store].values()].filter((r) => r.dirty);
 
@@ -160,6 +183,7 @@ const FIELDS = {
   categories: ['id', 'name', 'color', 'sort_key', 'updated_at', 'deleted_at'],
   culture: ['id', 'kind', 'title', 'notes', 'sort_key', 'done_at', 'created_at', 'updated_at', 'deleted_at'],
   checks: ['id', 'day', 'item', 'done', 'updated_at', 'deleted_at'],
+  checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

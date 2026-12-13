@@ -7,6 +7,10 @@ import * as store from './store.js';
 import * as db from './db.js';
 
 const PAGE = 500;
+const EXTRAS = [
+  ['checks', 'push_checks', 'p_checks', 'Daily buttons'],
+  ['checklist', 'push_checklist', 'p_items', 'Checklists'],
+];
 const OVERLAP_MS = 60_000; // re-read the last minute each time; merging is idempotent
 
 let status = { state: 'idle', lastSync: null, error: null, warning: null };
@@ -54,28 +58,31 @@ export async function syncNow() {
     await store.markClean('categories', pc);
     await store.markClean('culture', pk);
 
-    // Daily checks have their own function. A problem there must never block tasks:
-    // keep the ticks on this device and say why.
-    const pd = store.dirtyRecords('checks').map((r) => store.toServer('checks', r));
-    if (pd.length) {
-      const { error } = await sb.rpc('push_checks', { p_checks: pd });
-      if (!error) await store.markClean('checks', pd);
-      else if (error.code === 'PGRST202') warning = 'Daily buttons are saved on this device only: the database update for them (supabase/schema.sql) has not been run yet.';
-      else warning = `Daily buttons could not sync: ${error.message}`;
+    // Daily buttons and checklists have their own functions. A problem there must never
+    // block tasks: keep the changes on this device and say why.
+    const warn = [];
+    for (const [local, fn, arg, what] of EXTRAS) {
+      const rows = store.dirtyRecords(local).map((r) => store.toServer(local, r));
+      if (!rows.length) continue;
+      const { error } = await sb.rpc(fn, { [arg]: rows });
+      if (!error) await store.markClean(local, rows);
+      else if (error.code === 'PGRST202') warn.push(`${what} are saved on this device only: the database update for them (supabase/schema.sql) has not been run yet.`);
+      else warn.push(`${what} could not sync: ${error.message}`);
     }
+    if (warn.length) warning = warn.join(' ');
 
     // 2. Pull
     const since = await db.getMeta('last_pull');
     const after = since ? new Date(Date.parse(since) - OVERLAP_MS).toISOString() : null;
     let newest = since || null;
-    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks']]) {
+    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks'], ['checklist_items', 'checklist']]) {
       for (let from = 0; ; from += PAGE) {
         let q = sb.from(table).select('*').order('server_updated_at', { ascending: true }).range(from, from + PAGE - 1);
         if (after) q = q.gt('server_updated_at', after);
         const { data, error } = await q;
         // The culture table arrives with a database update; until it exists, sync the rest.
         if (error && table !== 'tasks' && table !== 'categories') {
-          if (error.code !== 'PGRST205' && error.code !== '42P01') warning = `Could not download ${table}: ${error.message}`;
+          if (error.code !== 'PGRST205' && error.code !== '42P01') warning = [warning, `Could not download ${table}: ${error.message}`].filter(Boolean).join(' ');
           break;
         }
         if (error) throw error;
