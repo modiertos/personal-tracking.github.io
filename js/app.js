@@ -681,6 +681,7 @@ async function openSettings() {
       <div class="section">
         <span class="lbl">Sync</span>
         <p id="syncInfo" class="muted"></p>
+        <ul id="pendingList" class="muted" style="margin:0;padding-left:18px;font-size:.85rem"></ul>
         <div><button class="btn" type="button" id="syncNow">Sync now</button></div>
       </div>
       <div class="section">
@@ -709,6 +710,11 @@ async function openSettings() {
       s.error ? `Last sync failed: ${s.error}` : '',
       s.warning || '',
     ].filter(Boolean).join(' ');
+    // Name what is waiting, so a stuck change can be recognised.
+    const label = (store_, r) => store_ === 'checks' ? `Daily button ${r.day} ${r.item}`
+      : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+    $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();
   renderInfo();
