@@ -16,11 +16,12 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
   - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
 - **Conflicts.** If the same task was edited on two devices, the most recent edit wins.
 - **Done.** The ✓ button hides a task. Completed and deleted tasks are removed for good after 30 days.
-- **Automatic moves**, once per day on each device:
-  - due today or overdue → **Today**
-  - due later this week (weeks start Monday) and still in Backlog → **This week**
+- **Automatic moves** by due date, at most once per task:
+  - due today or overdue → **Today** (on the morning it becomes due)
+  - due later this week (weeks start Monday) and still in Backlog → **This week** (when its week begins)
   - leftovers in Today and This week stay where they are.
-  A task you move by hand stays put until the next day.
+  A task is only moved if it hasn't been touched since it became due, so a task you move out of Today
+  stays where you put it.
 - **Security.** You sign in with email and password. Database rules (row-level security) let each account
   read and write only its own rows. Your account is created in the Supabase dashboard and public sign-ups
   are switched off, so nobody else can register.
