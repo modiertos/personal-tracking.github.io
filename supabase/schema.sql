@@ -109,9 +109,8 @@ begin
     completed_at = excluded.completed_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
   where tasks.updated_at < excluded.updated_at;
 
-  -- Housekeeping: completed and deleted items are kept 30 days, then removed for good.
-  delete from tasks
-   where user_id = uid and coalesce(deleted_at, completed_at) < now() - interval '30 days';
+  -- Housekeeping: deleted categories are removed after 30 days. Tasks are kept (completed and
+  -- deleted ones included) so reports can show history; they are small.
   delete from categories
    where user_id = uid and deleted_at < now() - interval '30 days';
 end $$;
@@ -293,6 +292,57 @@ end $$;
 
 revoke all on function public.push_checklist(jsonb) from public, anon;
 grant execute on function public.push_checklist(jsonb) to authenticated;
+
+-- ─── Reports: one row per day with how many tasks were in each lane ──────
+
+create table if not exists public.board_snapshots (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                text not null check (char_length(id) <= 20),   -- the day, 'YYYY-MM-DD'
+  day               date not null,
+  backlog           integer not null default 0,
+  week              integer not null default 0,
+  today             integer not null default 0,
+  updated_at        timestamptz not null,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists snapshots_pull_idx on public.board_snapshots (user_id, server_updated_at);
+
+drop trigger if exists snapshots_touch on public.board_snapshots;
+create trigger snapshots_touch before insert or update on public.board_snapshots
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.board_snapshots enable row level security;
+drop policy if exists "own snapshots" on public.board_snapshots;
+create policy "own snapshots" on public.board_snapshots for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.board_snapshots from anon;
+grant select, insert, update, delete on public.board_snapshots to authenticated;
+
+create or replace function public.push_snapshots(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into board_snapshots (user_id, id, day, backlog, week, today, updated_at)
+  select uid, r.id, r.day, coalesce(r.backlog, 0), coalesce(r.week, 0), coalesce(r.today, 0), r.updated_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id text, day date, backlog integer, week integer, today integer, updated_at timestamptz)
+  on conflict (user_id, id) do update set
+    backlog = excluded.backlog, week = excluded.week, today = excluded.today, updated_at = excluded.updated_at
+  where board_snapshots.updated_at < excluded.updated_at;
+end $$;
+
+revoke all on function public.push_snapshots(jsonb) from public, anon;
+grant execute on function public.push_snapshots(jsonb) to authenticated;
 
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

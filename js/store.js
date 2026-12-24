@@ -9,7 +9,8 @@ export const cats = new Map();
 export const culture = new Map();
 export const checks = new Map();
 export const checklist = new Map();
-const maps = { tasks, categories: cats, culture, checks, checklist };
+export const snapshots = new Map();
+const maps = { tasks, categories: cats, culture, checks, checklist, snapshots };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -18,7 +19,8 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c, k, d, l] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist'].map((s) => db.getAll(s)));
+  const [t, c, k, d, l, s] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots'].map((n) => db.getAll(n)));
+  s.forEach((x) => snapshots.set(x.id, x));
   d.forEach((x) => checks.set(x.id, x));
   l.forEach((x) => checklist.set(x.id, x));
   t.forEach((x) => tasks.set(x.id, x));
@@ -28,9 +30,11 @@ export async function load() {
 }
 
 // Forget completed/deleted items after 30 days (the server does the same).
+// Tasks and report history are kept, so reports can look back.
 async function prune() {
   const cutoff = Date.now() - KEEP_DAYS * 864e5;
   for (const [store, map] of Object.entries(maps)) {
+    if (store === 'tasks' || store === 'snapshots') continue;
     const gone = [];
     for (const r of map.values()) {
       const end = r.deleted_at || r.completed_at || r.done_at || (store === 'checks' ? r.day : null);
@@ -46,6 +50,7 @@ export async function reset() {
   culture.clear();
   checks.clear();
   checklist.clear();
+  snapshots.clear();
   await db.clearAll();
   emit(false);
 }
@@ -96,6 +101,15 @@ export function createListItem(fields) {
 export function updateListItem(id, patch) {
   const i = checklist.get(id);
   return i ? write('checklist', { ...i, ...patch }) : null;
+}
+
+// How many tasks are in each lane today; written only when the numbers change.
+export function recordSnapshot(day) {
+  const n = { backlog: 0, week: 0, today: 0 };
+  for (const t of activeTasks()) if (t.status in n) n[t.status]++;
+  const cur = snapshots.get(day);
+  if (cur && cur.backlog === n.backlog && cur.week === n.week && cur.today === n.today) return null;
+  return write('snapshots', { id: day, day, ...n });
 }
 
 export const dirtyRecords = (store) => [...maps[store].values()].filter((r) => r.dirty);
@@ -184,6 +198,7 @@ const FIELDS = {
   culture: ['id', 'kind', 'title', 'notes', 'sort_key', 'done_at', 'created_at', 'updated_at', 'deleted_at'],
   checks: ['id', 'day', 'item', 'done', 'updated_at', 'deleted_at'],
   checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
+  snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

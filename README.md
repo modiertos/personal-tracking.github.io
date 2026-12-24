@@ -10,12 +10,14 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
 - **Offline first.** All tasks live on the device (IndexedDB), so the app is fast and works without internet.
   Changes are queued and synced to Supabase when online: at startup, after every edit, when the app comes
   back to the front, when the connection returns, and every 30 seconds.
-- **Three sections**, switched with the menu at the bottom:
+- **Four sections**, switched with the menu at the bottom:
   - **Board** — tasks in three lanes. The category filters at the top can be combined (tap several); *All* clears them.
   - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
+  - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
+    tasks were open over time, including the Backlog lane (recorded daily from the moment this feature arrived).
   - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
 - **Conflicts.** If the same task was edited on two devices, the most recent edit wins.
-- **Done.** The ✓ button hides a task. Completed and deleted tasks are removed for good after 30 days.
+- **Done.** The ✓ button hides a task. Completed and deleted tasks are kept (hidden) so reports can show history.
 - **Automatic moves** by due date, at most once per task:
   - due today or overdue → **Today** (on the morning it becomes due)
   - due later this week (weeks start Monday) and still in Backlog → **This week** (when its week begins)

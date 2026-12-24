@@ -3,6 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as db from './db.js';
 import { runDailyRules } from './rules.js';
+import { RANGES, rangeDates, renderReports } from './reports.js';
 import { today, iso, parseDay, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
 
 const COLS = [
@@ -46,7 +47,9 @@ const readFilters = () => { try { return new Set(JSON.parse(lsGet('wb.filters') 
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
   active: 'today',                              // lane shown on phones
-  section: ['culture', 'lists'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
+  section: ['culture', 'lists', 'reports'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
+  range: RANGES.some((r) => r.id === lsGet('wb.range')) ? lsGet('wb.range') : '30',
+  custom: { from: lsGet('wb.rfrom') || '', to: lsGet('wb.rto') || '' },
   list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
   kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
   view: null,
@@ -66,7 +69,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { renderDaily(); renderBoard(); renderCulture(); renderLists(); }
+    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -109,7 +112,9 @@ function showBoard() {
   document.body.classList.add('board-mode');
   for (const id of ui.filters) if (!store.catById(id)) ui.filters.delete(id);
   showSection(ui.section);
+  $('#fab').hidden = ui.section === 'reports';
   applyRules();
+  store.recordSnapshot(iso(today()));
   scheduleMidnight();
   sync.syncNow();
   if (isPhone()) requestAnimationFrame(() => goToLane('today', false));
@@ -121,14 +126,32 @@ function showSection(name) {
   $('#boardPane').hidden = name !== 'board';
   $('#culturePane').hidden = name !== 'culture';
   $('#listsPane').hidden = name !== 'lists';
-  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists' }[name] || 'Week Board';
+  $('#reportsPane').hidden = name !== 'reports';
+  $('#fab').hidden = name === 'reports';
+  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists', reports: 'Reports' }[name] || 'Week Board';
   $('#fab').setAttribute('aria-label', { culture: 'Add to culture list', lists: 'Add to checklist' }[name] || 'Add task');
   $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   renderDaily();
   renderBoard();
   renderCulture();
   renderLists();
+  renderReport();
 }
+
+function renderReport() {
+  if (ui.view !== 'board' || ui.section !== 'reports') return;
+  $('#ranges').innerHTML = RANGES.map((r) =>
+    `<button class="chip" type="button" data-range="${r.id}" aria-pressed="${ui.range === r.id}">${r.name}</button>`).join('');
+  const custom = ui.range === 'custom';
+  $('#customRange').hidden = !custom;
+  const range = rangeDates(ui.range, ui.custom);
+  if (custom) { $('#rFrom').value = iso(range.from); $('#rTo').value = iso(range.to); }
+  const y = $('#report').scrollTop;
+  renderReports($('#report'), range);
+  $('#report').scrollTop = y;
+}
+let resizeT;
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(renderReport, 150); });
 
 function renderDaily() {
   if (ui.view !== 'board') return;
@@ -155,6 +178,7 @@ function goToLane(id, smooth = true) {
 
 async function applyRules() {
   const moved = await runDailyRules();
+  store.recordSnapshot(iso(today()));   // a new day gets its own record of lane sizes
   renderBoard();
   if (moved) toast(`${moved} task${moved > 1 ? 's' : ''} moved by due date`);
 }
@@ -529,6 +553,9 @@ document.addEventListener('click', (e) => {
     return ui.section === 'culture' ? openCulture(null) : openTask(null);
   }
 
+  const rng = el.closest('[data-range]');
+  if (rng) { ui.range = rng.dataset.range; lsSet('wb.range', ui.range); return renderReport(); }
+
   const ltab = el.closest('[data-ltab]');
   if (ltab) { ui.list = ltab.dataset.ltab; lsSet('wb.list', ui.list); $('#llist').scrollTop = 0; return renderLists(); }
   const ltoggle = el.closest('[data-ltoggle]');
@@ -835,8 +862,8 @@ async function openSettings() {
     // Name what is waiting, so a stuck change can be recognised.
     const label = (store_, r) => store_ === 'checks' ? `Daily button ${r.day} ${r.item}`
       : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”`
-      : store_ === 'checklist' ? `Checklist “${r.title}”` : `Task “${r.title}”`;
-    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+      : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();
@@ -921,4 +948,13 @@ function registerServiceWorker() {
 boot().catch((e) => {
   console.error(e);
   document.body.insertAdjacentHTML('afterbegin', `<p class="msg err" style="padding:16px">The app failed to start: ${esc(e?.message || e)}</p>`);
+});
+
+// Custom report range
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'rFrom' && e.target.id !== 'rTo') return;
+  ui.custom = { from: $('#rFrom').value, to: $('#rTo').value };
+  lsSet('wb.rfrom', ui.custom.from);
+  lsSet('wb.rto', ui.custom.to);
+  renderReport();
 });

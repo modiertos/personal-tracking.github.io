@@ -1,0 +1,263 @@
+// Reports: tasks completed in a date range, and how many tasks were open over time.
+// Charts are plain SVG drawn to the width of their box; every value is also in a table.
+
+import * as store from './store.js';
+import { iso, startOfDay, addDays, weekStart, fmt } from './dates.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAY = 864e5;
+
+export const RANGES = [
+  { id: '7', name: '7 days', days: 7 },
+  { id: '30', name: '30 days', days: 30 },
+  { id: '90', name: '90 days', days: 90 },
+  { id: '365', name: 'Year', days: 365 },
+  { id: 'custom', name: 'Custom' },
+];
+
+export function rangeDates(id, custom) {
+  const today = startOfDay(new Date());
+  const r = RANGES.find((x) => x.id === id);
+  if (r?.days) return { from: addDays(today, -(r.days - 1)), to: today };
+  let from = custom.from ? startOfDay(new Date(`${custom.from}T00:00`)) : addDays(today, -29);
+  let to = custom.to ? startOfDay(new Date(`${custom.to}T00:00`)) : today;
+  if (from > to) [from, to] = [to, from];
+  return { from, to };
+}
+
+// ─── Numbers ─────────────────────────────────────────────
+
+function daysBetween(from, to) {
+  const out = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+function bucketsFor(days) {
+  const unit = days.length <= 31 ? 'day' : days.length <= 180 ? 'week' : 'month';
+  const map = new Map();
+  for (const d of days) {
+    const start = unit === 'day' ? d : unit === 'week' ? weekStart(d) : new Date(d.getFullYear(), d.getMonth(), 1);
+    const key = iso(start);
+    if (!map.has(key)) {
+      const label = unit === 'month' ? fmt(start, { month: 'short' }) : fmt(start, { day: 'numeric', month: 'short' });
+      const long = unit === 'day' ? fmt(start, { weekday: 'short', day: 'numeric', month: 'short' })
+        : unit === 'week' ? `Week of ${fmt(start, { day: 'numeric', month: 'short' })}` : fmt(start, { month: 'long', year: 'numeric' });
+      map.set(key, { key, label, long, value: 0 });
+    }
+  }
+  return { unit, list: [...map.values()], keyOf: (d) => iso(unit === 'day' ? d : unit === 'week' ? weekStart(d) : new Date(d.getFullYear(), d.getMonth(), 1)) };
+}
+
+function completedIn(from, to) {
+  const end = addDays(to, 1).getTime();
+  return [...store.tasks.values()].filter((t) => {
+    if (!t.completed_at) return false;
+    const at = Date.parse(t.completed_at);
+    return at >= from.getTime() && at < end;
+  });
+}
+
+// Open = created, not yet completed and not deleted, at the end of that day.
+function openSeries(days) {
+  const all = [...store.tasks.values()].map((t) => ({
+    c: Date.parse(t.created_at), done: t.completed_at ? Date.parse(t.completed_at) : Infinity, del: t.deleted_at ? Date.parse(t.deleted_at) : Infinity,
+  }));
+  const now = Date.now();
+  return days.map((d) => {
+    const at = Math.min(now, d.getTime() + DAY - 1);
+    let n = 0;
+    for (const t of all) if (t.c <= at && t.done > at && t.del > at) n++;
+    return n;
+  });
+}
+
+// Tasks in the Backlog lane, from the daily record. A day without a record keeps the last
+// known number (the record is written whenever the app is open and the numbers change).
+function backlogSeries(days) {
+  const rows = [...store.snapshots.values()].sort((a, b) => a.day.localeCompare(b.day));
+  if (!rows.length) return { values: days.map(() => null), since: null };
+  let i = 0, last = null;
+  const values = days.map((d) => {
+    const key = iso(d);
+    while (i < rows.length && rows[i].day <= key) last = rows[i++].backlog;
+    return last;
+  });
+  return { values, since: rows[0].day };
+}
+
+// ─── Charts ──────────────────────────────────────────────
+
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const step = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * step >= v) return m * step;
+  return 10 * step;
+}
+
+function axis(left, right, top, plotH, max) {
+  const ticks = [0, max / 4, max / 2, (3 * max) / 4, max].filter((t) => Number.isInteger(t));
+  return ticks.map((t) => {
+    const y = top + plotH - (t / max) * plotH;
+    return `<line class="grid${t === 0 ? ' base' : ''}" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="ylab" x="${left - 6}" y="${y + 3.5}" text-anchor="end">${t}</text>`;
+  }).join('');
+}
+
+function xLabels(labels, xOf, plotW, y) {
+  const every = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor(plotW / 58))));
+  return labels.map((l, i) => (i % every === 0 ? `<text class="xlab" x="${xOf(i)}" y="${y}" text-anchor="middle">${esc(l)}</text>` : '')).join('');
+}
+
+const M = { l: 34, r: 10, t: 10, b: 24 };
+const H = 190;
+
+function barChart(box, data) {
+  const W = Math.max(260, box.clientWidth);
+  const plotW = W - M.l - M.r, plotH = H - M.t - M.b;
+  const max = niceMax(Math.max(...data.map((d) => d.value), 1));
+  const band = plotW / data.length;
+  const bw = Math.max(2, Math.min(28, band * 0.72));
+  const xc = (i) => M.l + band * i + band / 2;
+  const bars = data.map((d, i) => {
+    if (!d.value) return '';
+    const h = (d.value / max) * plotH, x = xc(i) - bw / 2, y = M.t + plotH - h, r = Math.min(4, bw / 2, h);
+    return `<path class="bar" d="M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z"/>`;
+  }).join('');
+  const hits = data.map((d, i) => `<rect class="hit" data-i="${i}" x="${M.l + band * i}" y="${M.t}" width="${band}" height="${plotH}" tabindex="-1"/>`).join('');
+  box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Tasks completed per ${data.unit}">
+    ${axis(M.l, W - M.r, M.t, plotH, max)}${bars}${xLabels(data.map((d) => d.label), xc, plotW, H - 6)}${hits}</svg><div class="tip" hidden></div>`;
+  const tip = box.querySelector('.tip');
+  const show = (i, x) => {
+    const d = data[i];
+    tip.replaceChildren(row(null, String(d.value), d.value === 1 ? 'task completed' : 'tasks completed'), head(d.long));
+    place(box, tip, x);
+  };
+  box.querySelectorAll('.hit').forEach((h) => {
+    h.addEventListener('pointerenter', () => { show(+h.dataset.i, xc(+h.dataset.i)); h.classList.add('on'); });
+    h.addEventListener('pointerleave', () => { tip.hidden = true; h.classList.remove('on'); });
+  });
+}
+
+function lineChart(box, labels, longs, series) {
+  const W = Math.max(260, box.clientWidth);
+  const plotW = W - M.l - M.r, plotH = H - M.t - M.b;
+  const vals = series.flatMap((s) => s.values).filter((v) => v != null);
+  const max = niceMax(Math.max(...vals, 1));
+  const n = labels.length;
+  const step = n > 1 ? plotW / (n - 1) : 0;
+  const xOf = (i) => (n > 1 ? M.l + step * i : M.l + plotW / 2);
+  const yOf = (v) => M.t + plotH - (v / max) * plotH;
+  const paths = series.map((s) => {
+    let d = '', pen = false;
+    s.values.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      d += `${pen ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`;
+      pen = true;
+    });
+    // A lone point (one day of data) gets a dot so it is visible.
+    const single = s.values.filter((v) => v != null).length === 1;
+    const i = s.values.findIndex((v) => v != null);
+    return `<path class="line" style="stroke:${s.color}" d="${d}"/>${single ? `<circle class="dot" cx="${xOf(i)}" cy="${yOf(s.values[i])}" r="4" style="fill:${s.color}"/>` : ''}`;
+  }).join('');
+  box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Open tasks per day">
+    ${axis(M.l, W - M.r, M.t, plotH, max)}${paths}${xLabels(labels, xOf, plotW, H - 6)}
+    <line class="cross" x1="0" x2="0" y1="${M.t}" y2="${M.t + plotH}" hidden/>
+    ${series.map((s, k) => `<circle class="hover-dot" data-k="${k}" r="4.5" style="fill:${s.color}" hidden/>`).join('')}
+    <rect class="hit" x="${M.l - step / 2}" y="${M.t}" width="${plotW + step}" height="${plotH}"/></svg><div class="tip" hidden></div>`;
+  const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), cross = box.querySelector('.cross');
+  const dots = [...box.querySelectorAll('.hover-dot')];
+  const hit = box.querySelector('.hit');
+  hit.addEventListener('pointermove', (e) => {
+    const x = e.clientX - svg.getBoundingClientRect().left;
+    const i = Math.max(0, Math.min(n - 1, n > 1 ? Math.round((x - M.l) / step) : 0));
+    const cx = xOf(i);
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.hidden = false;
+    const rows = [];
+    series.forEach((s, k) => {
+      const v = s.values[i];
+      dots[k].hidden = v == null;
+      if (v != null) { dots[k].setAttribute('cx', cx); dots[k].setAttribute('cy', yOf(v)); }
+      rows.push(row(s.color, v == null ? '–' : String(v), s.name));
+    });
+    tip.replaceChildren(...rows, head(longs[i]));
+    place(box, tip, cx);
+  });
+  hit.addEventListener('pointerleave', () => { tip.hidden = true; cross.hidden = true; dots.forEach((d) => { d.hidden = true; }); });
+}
+
+function row(color, value, label) {
+  const r = document.createElement('div');
+  r.className = 'tip-row';
+  if (color) { const k = document.createElement('span'); k.className = 'key'; k.style.background = color; r.append(k); }
+  const b = document.createElement('strong'); b.textContent = value;
+  const t = document.createElement('span'); t.textContent = label;
+  r.append(b, t);
+  return r;
+}
+function head(text) { const h = document.createElement('div'); h.className = 'tip-head'; h.textContent = text; return h; }
+function place(box, tip, x) {
+  tip.hidden = false;
+  const w = tip.offsetWidth;
+  tip.style.left = `${Math.max(0, Math.min(box.clientWidth - w, x - w / 2))}px`;
+}
+
+// ─── Page ────────────────────────────────────────────────
+
+export function renderReports(root, range) {
+  const { from, to } = range;
+  const days = daysBetween(from, to);
+  const span = `${fmt(from, { day: 'numeric', month: 'short', year: from.getFullYear() === to.getFullYear() ? undefined : 'numeric' })} – ${fmt(to, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+
+  // Completed
+  const done = completedIn(from, to);
+  const b = bucketsFor(days);
+  for (const t of done) { const k = b.keyOf(startOfDay(new Date(t.completed_at))); const x = b.list.find((y) => y.key === k); if (x) x.value++; }
+  b.list.unit = b.unit;
+  const best = b.list.reduce((m, x) => (x.value > (m?.value ?? 0) ? x : m), null);
+  const perDay = done.length / days.length;
+  const rate = perDay >= 1 || days.length < 14 ? `${perDay.toFixed(1)} a day` : `${(perDay * 7).toFixed(1)} a week`;
+  const byCat = new Map();
+  for (const t of done) { const c = store.catById(t.category_id); const k = c ? c.id : ''; byCat.set(k, (byCat.get(k) || 0) + 1); }
+  const catRows = [...byCat.entries()].sort((a, z) => z[1] - a[1]).map(([id, n]) => {
+    const c = id ? store.catById(id) : null;
+    return `<li><span class="cdot" style="background:${c ? `var(--c-${c.color})` : 'var(--line)'}"></span><span class="cname">${esc(c ? c.name : 'No category')}</span><strong>${n}</strong></li>`;
+  }).join('');
+
+  // Open over time
+  const labels = days.map((d) => fmt(d, { day: 'numeric', month: 'short' }));
+  const longs = days.map((d) => fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
+  const open = openSeries(days);
+  const backlog = backlogSeries(days);
+  const delta = open.at(-1) - open[0];
+  const series = [
+    { name: 'All open tasks', color: 'var(--s1)', values: open },
+    { name: 'In the Backlog lane', color: 'var(--s2)', values: backlog.values },
+  ];
+  const backlogNote = !backlog.since ? 'The Backlog lane is recorded from today on, so its line starts once there is a day to show.'
+    : backlog.since > iso(from) ? `The Backlog lane has been recorded since ${fmt(new Date(`${backlog.since}T00:00`), { day: 'numeric', month: 'short', year: 'numeric' })}.` : '';
+
+  root.innerHTML = `
+    <section class="rcard" aria-labelledby="r-done">
+      <h2 id="r-done">Completed</h2>
+      <p class="rspan">${span}</p>
+      <div class="hero"><strong>${done.length}</strong><span>${done.length === 1 ? 'task' : 'tasks'} completed</span></div>
+      <p class="rsub">${done.length ? `About ${rate}.${best && best.value > 1 ? ` Best ${b.unit}: ${esc(best.long)} (${best.value}).` : ''}` : 'Nothing completed in this period yet.'}</p>
+      <div class="chart" id="chartDone"></div>
+      ${catRows ? `<h3>By category</h3><ul class="cats">${catRows}</ul>` : ''}
+      <details class="rtable"><summary>Show as table</summary><table><thead><tr><th>${b.unit === 'day' ? 'Day' : b.unit === 'week' ? 'Week' : 'Month'}</th><th>Completed</th></tr></thead>
+        <tbody>${b.list.map((x) => `<tr><td>${esc(x.long)}</td><td>${x.value}</td></tr>`).join('')}</tbody></table></details>
+    </section>
+    <section class="rcard" aria-labelledby="r-open">
+      <h2 id="r-open">Open tasks over time</h2>
+      <p class="rspan">${span}</p>
+      <div class="hero"><strong>${open.at(-1)}</strong><span>open at the end of the period${days.length > 1 ? ` · ${delta > 0 ? '+' : delta < 0 ? '−' : '±'}${Math.abs(delta)} since ${esc(labels[0])}` : ''}</span></div>
+      <div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</div>
+      <div class="chart" id="chartOpen"></div>
+      ${backlogNote ? `<p class="rnote">${backlogNote}</p>` : ''}
+      <details class="rtable"><summary>Show as table</summary><table><thead><tr><th>Day</th><th>All open</th><th>Backlog lane</th></tr></thead>
+        <tbody>${days.map((d, i) => `<tr><td>${esc(longs[i])}</td><td>${open[i]}</td><td>${backlog.values[i] ?? '–'}</td></tr>`).join('')}</tbody></table></details>
+    </section>`;
+
+  barChart(root.querySelector('#chartDone'), b.list);
+  lineChart(root.querySelector('#chartOpen'), labels, longs, series);
+}
