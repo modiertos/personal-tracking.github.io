@@ -1,0 +1,54 @@
+# Applies supabase/schema.sql to the Supabase project whenever it changes on main.
+# schema.sql is written to be safe to run again and again, so this simply re-runs it.
+# Needs one repository secret: SUPABASE_ACCESS_TOKEN (a Supabase personal access token).
+name: Update database
+
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/schema.sql', '.github/workflows/database.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: database
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT: psvcdwrvvgacfvajlbfq
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the token is set
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::The SUPABASE_ACCESS_TOKEN secret is not set, so the database was not updated."
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run supabase/schema.sql
+        if: env.SKIP != '1'
+        run: |
+          run_sql() {
+            jq -n --rawfile q "$1" '{query: $q}' > body.json
+            code=$(curl -sS -o out.json -w '%{http_code}' -X POST \
+              "https://api.supabase.com/v1/projects/$PROJECT/database/query" \
+              -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data @body.json)
+            echo "HTTP $code"; cat out.json; echo
+            [ "$code" -ge 200 ] && [ "$code" -lt 300 ]
+          }
+          run_sql supabase/schema.sql
+          cat > check.sql <<'SQL'
+          select
+            (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname in
+              ('push_changes', 'push_changes_v2', 'push_checks', 'push_checklist', 'push_snapshots'))::int as functions_found_of_5,
+            (select count(*) from pg_tables where schemaname = 'public' and tablename in
+              ('tasks', 'categories', 'culture_items', 'daily_checks', 'checklist_items', 'board_snapshots'))::int as tables_found_of_6;
+          SQL
+          echo "Check:"; run_sql check.sql
+          jq -e '.[0].functions_found_of_5 == 5 and .[0].tables_found_of_6 == 6' out.json > /dev/null

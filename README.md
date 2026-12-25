@@ -82,3 +82,11 @@ Devices download the new version in the background and show "A new version is re
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |
 | `vendor/supabase.js` | Supabase client 2.119.0, kept in the repo so it works offline |
 | `supabase/schema.sql` | Tables, security rules and the sync function |
+
+## Database updates (automatic)
+
+`.github/workflows/database.yml` runs `supabase/schema.sql` against the Supabase project every time that
+file changes on `main` (and on demand from the Actions tab). The script is safe to run repeatedly.
+One-time setup: create a personal access token in Supabase (Account → Access Tokens) and save it in this
+repository as the Actions secret `SUPABASE_ACCESS_TOKEN` (Settings → Secrets and variables → Actions).
+Without the secret the workflow skips the update and shows a warning.
