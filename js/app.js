@@ -37,8 +37,8 @@ const LISTS = [
 
 // Daily routine. The day turns over at 4:00, so late-evening ticks count for the evening before.
 const DAILY = [
-  { period: 'Morning', items: [['am-health', 'Health'], ['am-cat', 'Cat'], ['am-bp', 'Blood pressure']] },
-  { period: 'Evening', items: [['pm-cat', 'Cat food & litter'], ['pm-bp', 'Blood pressure']] },
+  { period: 'Morning', key: 'am', items: [['am-health', 'Health'], ['am-cat', 'Cat'], ['am-bp', 'Blood pressure']] },
+  { period: 'Evening', key: 'pm', items: [['pm-cat', 'Cat food & litter'], ['pm-bp', 'Blood pressure']] },
 ];
 const DAY_STARTS_AT = 4;
 const routineDay = () => { const d = new Date(); d.setHours(d.getHours() - DAY_STARTS_AT); return iso(d); };
@@ -158,11 +158,42 @@ function renderDaily() {
   const day = routineDay();
   $('#daily').dataset.day = day;
   $('#daily').innerHTML = DAILY.map((g) => `
-    <div class="dgroup"><span class="lbl">${g.period}</span>${g.items.map(([id, name]) => {
+    <div class="dgroup"><span class="lbl"><span class="long">${g.period}</span><span class="short" aria-hidden="true">${g.key.toUpperCase()}</span></span>${weatherChip(day, g)}${g.items.map(([id, name]) => {
       const on = store.isChecked(day, id);
       return `<button class="dcheck" type="button" data-check="${id}" aria-pressed="${on}"><span class="box" aria-hidden="true">✓</span><span class="name">${esc(name)}</span></button>`;
     }).join('')}</div>`).join('');
 }
+// Overall weather: your own 1–10 rating for the morning and the evening.
+function weatherChip(day, g) {
+  const v = store.getRating(day, g.key);
+  return `<button class="dcheck weather" type="button" data-rate="${g.key}" aria-pressed="${v != null}"
+    aria-label="${g.period} weather: ${v ?? 'not rated'}" title="${g.period} weather (1–10)"><span class="box" aria-hidden="true">${v ?? '–'}</span><svg class="wicon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.95 12.5A4 4 0 0 0 8 13"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg><span class="name">Weather</span></button>`;
+}
+
+function openRating(key) {
+  const g = DAILY.find((x) => x.key === key);
+  const day = routineDay();
+  const cur = store.getRating(day, key);
+  openLayer(`
+    <div class="sheet" id="rateSheet" role="dialog" aria-modal="true" aria-labelledby="rt-h">
+      <h3 id="rt-h">${g.period} weather</h3>
+      <p class="muted">How is it overall, from 1 to 10?</p>
+      <div class="rate-grid">${Array.from({ length: 10 }, (_, i) => i + 1).map((n) =>
+        `<button type="button" data-rate-val="${n}" aria-pressed="${cur === n}">${n}</button>`).join('')}</div>
+      <div class="actions">
+        ${cur != null ? '<button type="button" class="btn danger" data-rate-val="">Clear</button>' : ''}
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+      </div>
+    </div>`);
+  $('#rateSheet').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rate-val]');
+    if (!b) return;
+    store.setRating(day, key, b.dataset.rateVal ? Number(b.dataset.rateVal) : null);
+    closeSheet();
+  });
+}
+
 // Reset in the morning: redraw when the routine day changes (checked every minute and on return to the app).
 setInterval(() => { if (ui.view === 'board' && $('#daily').dataset.day !== routineDay()) renderDaily(); }, 60_000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderDaily(); });
@@ -565,6 +596,9 @@ document.addEventListener('click', (e) => {
   const lact = el.closest('[data-lact]');
   if (lact) return listAction(lact.dataset.lact);
 
+  const rate = el.closest('[data-rate]');
+  if (rate) return openRating(rate.dataset.rate);
+
   const chk = el.closest('[data-check]');
   if (chk) { store.toggleCheck(routineDay(), chk.dataset.check); return; }
 
@@ -862,8 +896,9 @@ async function openSettings() {
     // Name what is waiting, so a stuck change can be recognised.
     const label = (store_, r) => store_ === 'checks' ? `Daily button ${r.day} ${r.item}`
       : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”`
-      : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}` : `Task “${r.title}”`;
-    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+      : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}`
+      : store_ === 'ratings' ? `Weather ${r.day} ${r.period === 'am' ? 'morning' : 'evening'}` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();

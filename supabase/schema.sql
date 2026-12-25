@@ -344,5 +344,56 @@ end $$;
 revoke all on function public.push_snapshots(jsonb) from public, anon;
 grant execute on function public.push_snapshots(jsonb) to authenticated;
 
+-- ─── Overall weather: your own 1–10 rating, morning and evening ───────────
+
+create table if not exists public.daily_ratings (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                text not null check (char_length(id) <= 40),   -- '<day>:<period>'
+  day               date not null,
+  period            text not null check (period in ('am', 'pm')),
+  value             smallint check (value between 1 and 10),     -- null = cleared
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists ratings_pull_idx on public.daily_ratings (user_id, server_updated_at);
+
+drop trigger if exists ratings_touch on public.daily_ratings;
+create trigger ratings_touch before insert or update on public.daily_ratings
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.daily_ratings enable row level security;
+drop policy if exists "own ratings" on public.daily_ratings;
+create policy "own ratings" on public.daily_ratings for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.daily_ratings from anon;
+grant select, insert, update, delete on public.daily_ratings to authenticated;
+
+create or replace function public.push_ratings(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into daily_ratings (user_id, id, day, period, value, updated_at, deleted_at)
+  select uid, r.id, r.day, r.period, r.value, r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id text, day date, period text, value smallint, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    value = excluded.value, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where daily_ratings.updated_at < excluded.updated_at;
+end $$;
+
+revoke all on function public.push_ratings(jsonb) from public, anon;
+grant execute on function public.push_ratings(jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

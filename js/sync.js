@@ -11,6 +11,7 @@ const EXTRAS = [
   ['checks', 'push_checks', 'p_checks', 'Daily buttons'],
   ['checklist', 'push_checklist', 'p_items', 'Checklists'],
   ['snapshots', 'push_snapshots', 'p_rows', 'Report history'],
+  ['ratings', 'push_ratings', 'p_rows', 'Weather ratings'],
 ];
 const OVERLAP_MS = 60_000; // re-read the last minute each time; merging is idempotent
 
@@ -76,7 +77,7 @@ export async function syncNow() {
     // Each table remembers its own "downloaded up to" time. A table this device has never
     // downloaded (e.g. a section added in a later version) is fetched in full the first time.
     const legacy = await db.getMeta('last_pull');   // older versions kept one time for all tables
-    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks'], ['checklist_items', 'checklist'], ['board_snapshots', 'snapshots']]) {
+    for (const [table, local] of [['categories', 'categories'], ['tasks', 'tasks'], ['culture_items', 'culture'], ['daily_checks', 'checks'], ['checklist_items', 'checklist'], ['board_snapshots', 'snapshots'], ['daily_ratings', 'ratings']]) {
       const key = `last_pull:${table}`;
       const since = (await db.getMeta(key)) ?? (table === 'tasks' || table === 'categories' ? legacy : null) ?? null;
       const after = since ? new Date(Date.parse(since) - OVERLAP_MS).toISOString() : null;

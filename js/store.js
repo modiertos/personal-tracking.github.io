@@ -10,7 +10,8 @@ export const culture = new Map();
 export const checks = new Map();
 export const checklist = new Map();
 export const snapshots = new Map();
-const maps = { tasks, categories: cats, culture, checks, checklist, snapshots };
+export const ratings = new Map();
+const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -19,7 +20,8 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c, k, d, l, s] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots'].map((n) => db.getAll(n)));
+  const [t, c, k, d, l, s, r] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings'].map((n) => db.getAll(n)));
+  r.forEach((x) => ratings.set(x.id, x));
   s.forEach((x) => snapshots.set(x.id, x));
   d.forEach((x) => checks.set(x.id, x));
   l.forEach((x) => checklist.set(x.id, x));
@@ -34,7 +36,7 @@ export async function load() {
 async function prune() {
   const cutoff = Date.now() - KEEP_DAYS * 864e5;
   for (const [store, map] of Object.entries(maps)) {
-    if (store === 'tasks' || store === 'snapshots') continue;
+    if (store === 'tasks' || store === 'snapshots' || store === 'ratings') continue;
     const gone = [];
     for (const r of map.values()) {
       const end = r.deleted_at || r.completed_at || r.done_at || (store === 'checks' ? r.day : null);
@@ -51,6 +53,7 @@ export async function reset() {
   checks.clear();
   checklist.clear();
   snapshots.clear();
+  ratings.clear();
   await db.clearAll();
   emit(false);
 }
@@ -101,6 +104,14 @@ export function createListItem(fields) {
 export function updateListItem(id, patch) {
   const i = checklist.get(id);
   return i ? write('checklist', { ...i, ...patch }) : null;
+}
+
+// Overall weather, rated 1–10 by you each morning ('am') and evening ('pm'). null clears it.
+export const getRating = (day, period) => ratings.get(`${day}:${period}`)?.value ?? null;
+export function setRating(day, period, value) {
+  const id = `${day}:${period}`;
+  const cur = ratings.get(id) || { id, day, period, value: null, deleted_at: null };
+  return write('ratings', { ...cur, value });
 }
 
 // How many tasks are in each lane today; written only when the numbers change.
@@ -199,6 +210,7 @@ const FIELDS = {
   checks: ['id', 'day', 'item', 'done', 'updated_at', 'deleted_at'],
   checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
+  ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

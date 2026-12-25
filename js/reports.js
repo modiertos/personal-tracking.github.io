@@ -86,6 +86,31 @@ function backlogSeries(days) {
   return { values, since: rows[0].day };
 }
 
+// Overall weather (your 1–10 ratings). Up to 90 days: one point per day; longer: weekly averages.
+function weatherData(days) {
+  const unit = days.length <= 90 ? 'day' : 'week';
+  const groups = new Map();
+  for (const d of days) {
+    const start = unit === 'day' ? d : weekStart(d);
+    const key = iso(start);
+    if (!groups.has(key)) groups.set(key, { start, am: [], pm: [] });
+    for (const p of ['am', 'pm']) { const v = store.getRating(iso(d), p); if (v != null) groups.get(key)[p].push(v); }
+  }
+  const avg = (a) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null);
+  const list = [...groups.values()];
+  const all = { am: list.flatMap((g) => g.am), pm: list.flatMap((g) => g.pm) };
+  const rated = days.filter((d) => store.getRating(iso(d), 'am') != null || store.getRating(iso(d), 'pm') != null).length;
+  return {
+    unit,
+    labels: list.map((g) => fmt(g.start, { day: 'numeric', month: 'short' })),
+    longs: list.map((g) => (unit === 'day' ? fmt(g.start, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : `Week of ${fmt(g.start, { day: 'numeric', month: 'short', year: 'numeric' })}`)),
+    am: list.map((g) => avg(g.am)),
+    pm: list.map((g) => avg(g.pm)),
+    avgAm: avg(all.am), avgPm: avg(all.pm), avgAll: avg([...all.am, ...all.pm]),
+    rated,
+  };
+}
+
 // ─── Charts ──────────────────────────────────────────────
 
 function niceMax(v) {
@@ -95,8 +120,8 @@ function niceMax(v) {
   return 10 * step;
 }
 
-function axis(left, right, top, plotH, max) {
-  const ticks = [0, max / 4, max / 2, (3 * max) / 4, max].filter((t) => Number.isInteger(t));
+function axis(left, right, top, plotH, max, fixed) {
+  const ticks = fixed || [0, max / 4, max / 2, (3 * max) / 4, max].filter((t) => Number.isInteger(t));
   return ticks.map((t) => {
     const y = top + plotH - (t / max) * plotH;
     return `<line class="grid${t === 0 ? ' base' : ''}" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="ylab" x="${left - 6}" y="${y + 3.5}" text-anchor="end">${t}</text>`;
@@ -138,11 +163,11 @@ function barChart(box, data) {
   });
 }
 
-function lineChart(box, labels, longs, series) {
+function lineChart(box, labels, longs, series, opts = {}) {
   const W = Math.max(260, box.clientWidth);
   const plotW = W - M.l - M.r, plotH = H - M.t - M.b;
   const vals = series.flatMap((s) => s.values).filter((v) => v != null);
-  const max = niceMax(Math.max(...vals, 1));
+  const max = opts.max ?? niceMax(Math.max(...vals, 1));
   const n = labels.length;
   const step = n > 1 ? plotW / (n - 1) : 0;
   const xOf = (i) => (n > 1 ? M.l + step * i : M.l + plotW / 2);
@@ -154,13 +179,13 @@ function lineChart(box, labels, longs, series) {
       d += `${pen ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`;
       pen = true;
     });
-    // A lone point (one day of data) gets a dot so it is visible.
-    const single = s.values.filter((v) => v != null).length === 1;
-    const i = s.values.findIndex((v) => v != null);
-    return `<path class="line" style="stroke:${s.color}" d="${d}"/>${single ? `<circle class="dot" cx="${xOf(i)}" cy="${yOf(s.values[i])}" r="4" style="fill:${s.color}"/>` : ''}`;
+    // A point with no neighbours (e.g. one rated day between gaps) gets a dot so it is visible.
+    const lone = s.values.map((v, i) => (v != null && s.values[i - 1] == null && s.values[i + 1] == null
+      ? `<circle class="dot" cx="${xOf(i)}" cy="${yOf(v)}" r="4" style="fill:${s.color}"/>` : '')).join('');
+    return `<path class="line" style="stroke:${s.color}" d="${d}"/>${lone}`;
   }).join('');
   box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Open tasks per day">
-    ${axis(M.l, W - M.r, M.t, plotH, max)}${paths}${xLabels(labels, xOf, plotW, H - 6)}
+    ${axis(M.l, W - M.r, M.t, plotH, max, opts.ticks)}${paths}${xLabels(labels, xOf, plotW, H - 6)}
     <line class="cross" x1="0" x2="0" y1="${M.t}" y2="${M.t + plotH}" hidden/>
     ${series.map((s, k) => `<circle class="hover-dot" data-k="${k}" r="4.5" style="fill:${s.color}" hidden/>`).join('')}
     <rect class="hit" x="${M.l - step / 2}" y="${M.t}" width="${plotW + step}" height="${plotH}"/></svg><div class="tip" hidden></div>`;
@@ -177,7 +202,7 @@ function lineChart(box, labels, longs, series) {
       const v = s.values[i];
       dots[k].hidden = v == null;
       if (v != null) { dots[k].setAttribute('cx', cx); dots[k].setAttribute('cy', yOf(v)); }
-      rows.push(row(s.color, v == null ? '–' : String(v), s.name));
+      rows.push(row(s.color, v == null ? (opts.empty || '–') : String(v), s.name));
     });
     tip.replaceChildren(...rows, head(longs[i]));
     place(box, tip, cx);
@@ -236,6 +261,12 @@ export function renderReports(root, range) {
   const backlogNote = !backlog.since ? 'The Backlog lane is recorded from today on, so its line starts once there is a day to show.'
     : backlog.since > iso(from) ? `The Backlog lane has been recorded since ${fmt(new Date(`${backlog.since}T00:00`), { day: 'numeric', month: 'short', year: 'numeric' })}.` : '';
 
+  const w = weatherData(days);
+  const wSeries = [
+    { name: 'Morning', color: 'var(--s1)', values: w.am },
+    { name: 'Evening', color: 'var(--s2)', values: w.pm },
+  ];
+
   root.innerHTML = `
     <section class="rcard" aria-labelledby="r-done">
       <h2 id="r-done">Completed</h2>
@@ -256,8 +287,21 @@ export function renderReports(root, range) {
       ${backlogNote ? `<p class="rnote">${backlogNote}</p>` : ''}
       <details class="rtable"><summary>Show as table</summary><table><thead><tr><th>Day</th><th>All open</th><th>Backlog lane</th></tr></thead>
         <tbody>${days.map((d, i) => `<tr><td>${esc(longs[i])}</td><td>${open[i]}</td><td>${backlog.values[i] ?? '–'}</td></tr>`).join('')}</tbody></table></details>
+    </section>
+    <section class="rcard" aria-labelledby="r-weather">
+      <h2 id="r-weather">Overall weather</h2>
+      <p class="rspan">${span}</p>
+      ${w.avgAll == null ? '<p class="rsub">No ratings in this period yet. Tap <b>Weather</b> next to Morning or Evening at the top to rate the day from 1 to 10.</p>' : `
+      <div class="hero"><strong>${w.avgAll.toFixed(1)}</strong><span>average out of 10</span></div>
+      <p class="rsub">Morning ${w.avgAm == null ? '–' : w.avgAm.toFixed(1)} · Evening ${w.avgPm == null ? '–' : w.avgPm.toFixed(1)} · rated on ${w.rated} of ${days.length} days${w.unit === 'week' ? ' · chart shows weekly averages' : ''}</p>
+      <div class="legend">${wSeries.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</div>
+      <div class="chart" id="chartWeather"></div>
+      <details class="rtable"><summary>Show as table</summary><table><thead><tr><th>${w.unit === 'day' ? 'Day' : 'Week'}</th><th>Morning</th><th>Evening</th></tr></thead>
+        <tbody>${w.longs.map((l, i) => `<tr><td>${esc(l)}</td><td>${w.am[i] ?? '–'}</td><td>${w.pm[i] ?? '–'}</td></tr>`).join('')}</tbody></table></details>`}
     </section>`;
 
   barChart(root.querySelector('#chartDone'), b.list);
+  const wBox = root.querySelector('#chartWeather');
+  if (wBox) lineChart(wBox, w.labels, w.longs, wSeries, { max: 10, ticks: [0, 2, 4, 6, 8, 10], empty: 'not rated' });
   lineChart(root.querySelector('#chartOpen'), labels, longs, series);
 }

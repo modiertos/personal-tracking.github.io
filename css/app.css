@@ -54,6 +54,14 @@ h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
 .dcheck .box { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 12px; line-height: 1; color: transparent; }
 .dcheck[aria-pressed="true"] { border-color: var(--accent); color: var(--muted); }
 .dcheck[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.dcheck.weather .box { color: var(--muted); font-weight: 700; font-size: 11px; }
+.dcheck.weather[aria-pressed="true"] { color: inherit; }
+.rate-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; flex: none; }
+#rateSheet p { margin: -6px 0 0; }
+.dcheck .wicon, .dgroup .lbl .short { display: none; }
+.rate-grid button { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px 0; font-size: 1.05rem; font-weight: 600; }
+.rate-grid button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+@media (hover: hover) { .rate-grid button:hover { border-color: var(--accent); } }
 .sync { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: .85rem; font-weight: 500; white-space: nowrap; }
 .sync .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .sync[data-state="synced"] .dot { background: var(--accent); }
@@ -233,11 +241,15 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 @media (max-width: 760px) {
   .top { padding-block: 14px 8px; }
   .daily { flex-direction: column; gap: 8px; padding-block: 0 12px; }
-  .dgroup { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dgroup { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; }
   .dgroup { gap: 5px; }
-  .dgroup .lbl { min-width: 0; width: 62px; flex: none; font-size: .68rem; }
+  .dgroup .lbl { min-width: 0; width: 26px; flex: none; font-size: .68rem; }
+  .dgroup .lbl .long { display: none; }
+  .dgroup .lbl .short { display: inline; }
   .dcheck { padding: 5px 10px 5px 5px; gap: 5px; font-size: .8rem; }
   .dcheck .box { width: 18px; height: 18px; font-size: 11px; }
+  .dcheck.weather .name { display: none; }
+  .dcheck.weather .wicon { display: block; color: var(--muted); }
   .dgroup::-webkit-scrollbar { display: none; }
   .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; margin-bottom: 12px; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; }
   .tabs button { border: 0; background: transparent; border-radius: 7px; padding: 8px 4px; font-weight: 500; }

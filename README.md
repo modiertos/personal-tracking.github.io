@@ -13,6 +13,8 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
 - **Four sections**, switched with the menu at the bottom:
   - **Board** — tasks in three lanes. The category filters at the top can be combined (tap several); *All* clears them.
   - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
+  - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
+    (nothing is fetched from the internet). Reports shows the averages and a chart.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
     tasks were open over time, including the Backlog lane (recorded daily from the moment this feature arrived).
   - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
