@@ -11,7 +11,8 @@ export const checks = new Map();
 export const checklist = new Map();
 export const snapshots = new Map();
 export const ratings = new Map();
-const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings };
+export const plants = new Map();
+const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings, plants };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -20,7 +21,8 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c, k, d, l, s, r] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings'].map((n) => db.getAll(n)));
+  const [t, c, k, d, l, s, r, pl] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants'].map((n) => db.getAll(n)));
+  pl.forEach((x) => plants.set(x.id, x));
   r.forEach((x) => ratings.set(x.id, x));
   s.forEach((x) => snapshots.set(x.id, x));
   d.forEach((x) => checks.set(x.id, x));
@@ -54,6 +56,7 @@ export async function reset() {
   checklist.clear();
   snapshots.clear();
   ratings.clear();
+  plants.clear();
   await db.clearAll();
   emit(false);
 }
@@ -112,6 +115,20 @@ export function setRating(day, period, value) {
   const id = `${day}:${period}`;
   const cur = ratings.get(id) || { id, day, period, value: null, deleted_at: null };
   return write('ratings', { ...cur, value });
+}
+
+// Plants
+export const activePlants = () => [...plants.values()].filter((p) => !p.deleted_at);
+export function createPlant(fields) {
+  const all = activePlants();
+  return write('plants', {
+    id: crypto.randomUUID(), name: '', water_every: 7, watered_on: null, notes: '', deleted_at: null,
+    created_at: nowISO(), sort_key: all.length ? Math.max(...all.map((p) => p.sort_key)) + 1 : 0, ...fields,
+  });
+}
+export function updatePlant(id, patch) {
+  const p = plants.get(id);
+  return p ? write('plants', { ...p, ...patch }) : null;
 }
 
 // How many tasks are in each lane today; written only when the numbers change.
@@ -211,6 +228,7 @@ const FIELDS = {
   checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
   ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
+  plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

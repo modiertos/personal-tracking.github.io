@@ -395,5 +395,65 @@ end $$;
 revoke all on function public.push_ratings(jsonb) from public, anon;
 grant execute on function public.push_ratings(jsonb) to authenticated;
 
+-- ─── Plants: watering schedule ────────────────────────────────────────────
+
+create table if not exists public.plants (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  name              text not null check (char_length(name) between 1 and 200),
+  water_every       integer not null default 7 check (water_every between 1 and 365),   -- days
+  watered_on        date,                                                             -- last watering
+  notes             text not null default '' check (char_length(notes) <= 2000),
+  sort_key          double precision not null default 0,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists plants_pull_idx on public.plants (user_id, server_updated_at);
+
+drop trigger if exists plants_touch on public.plants;
+create trigger plants_touch before insert or update on public.plants
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.plants enable row level security;
+drop policy if exists "own plants" on public.plants;
+create policy "own plants" on public.plants for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.plants from anon;
+grant select, insert, update, delete on public.plants to authenticated;
+
+create or replace function public.push_plants(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into plants (user_id, id, name, water_every, watered_on, notes, sort_key, created_at, updated_at, deleted_at)
+  select uid, r.id, r.name, coalesce(r.water_every, 7), r.watered_on, coalesce(r.notes, ''), coalesce(r.sort_key, 0),
+         coalesce(r.created_at, now()), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id uuid, name text, water_every integer, watered_on date, notes text, sort_key double precision,
+            created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    name = excluded.name, water_every = excluded.water_every, watered_on = excluded.watered_on,
+    notes = excluded.notes, sort_key = excluded.sort_key, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where plants.updated_at < excluded.updated_at;
+
+  -- Forget deleted plants after 30 days.
+  delete from plants where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_plants(jsonb) from public, anon;
+grant execute on function public.push_plants(jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';
