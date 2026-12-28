@@ -181,6 +181,11 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 .cadd { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .cadd .chip { font-size: .8rem; }
 
+/* Import link */
+.imlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.imlist li { display: flex; flex-direction: column; gap: 1px; }
+.imlist span { color: var(--muted); font-size: .8rem; }
+
 /* Reports */
 .custom-range { display: flex; gap: 12px; flex-wrap: wrap; padding-bottom: 12px; }
 .custom-range label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; }

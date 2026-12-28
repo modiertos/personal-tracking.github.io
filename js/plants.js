@@ -39,7 +39,7 @@ export const daysLeft = (c) => Math.round((dueOf(c) - today()) / 864e5);
 export const taskTitle = (p, c) => `${iconOf(c.key)} ${c.name} ${p.name}`;
 
 // A stable UUID from a string (four FNV-1a hashes with different seeds).
-function stableId(s) {
+export function stableId(s) {
   const part = (seed) => {
     let h = seed >>> 0;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -51,7 +51,7 @@ function stableId(s) {
 const taskIdFor = (plantId, key, dueIso) => stableId(`plant:${plantId}:${key}:${dueIso}`);
 const isOpen = (t) => t && !t.completed_at && !t.deleted_at;
 
-function plantsCategory() {
+export function plantsCategory() {
   const named = store.activeCats().find((c) => ['plants', 'rośliny', 'kwiaty'].includes(c.name.trim().toLowerCase()));
   if (named) return named.id;
   if (!store.catById(PLANTS_CAT)) store.createCat({ id: PLANTS_CAT, name: 'Plants', color: 'green' });

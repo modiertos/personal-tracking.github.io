@@ -119,6 +119,7 @@ function showBoard() {
   scheduleMidnight();
   sync.syncNow();
   if (isPhone()) requestAnimationFrame(() => goToLane('today', false));
+  setTimeout(offerImport, 400);
 }
 
 function showSection(name) {
@@ -607,6 +608,85 @@ function openPlant(p) {
     closeSheet();
   });
 }
+
+// ─── Import link ─────────────────────────────────────────
+// A link ending in #import=<base64url JSON> adds plants and tasks after you confirm. The data
+// stays in the part after #, which the browser never sends to any server. Ids come from the
+// content, so opening the same link twice adds nothing new.
+
+function readImportHash() {
+  const m = location.hash.match(/^#import=([A-Za-z0-9_-]+)$/);
+  if (!m) return null;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+    const data = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0))));
+    const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const plantsIn = (Array.isArray(data.plants) ? data.plants : []).slice(0, 50).map((p) => ({
+      name: str(p.name, 200), notes: str(p.notes, 4000),
+      care: (Array.isArray(p.care) ? p.care : []).slice(0, 12).map((c) => ({
+        key: /^[a-z0-9]{1,20}$/.test(c.key) ? c.key : 'water', name: str(c.name, 60) || 'Care',
+        every: Math.min(730, Math.max(1, Math.round(Number(c.every) || 7))), last: day(c.last),
+      })),
+    })).filter((p) => p.name);
+    const tasksIn = (Array.isArray(data.tasks) ? data.tasks : []).slice(0, 100)
+      .map((t) => ({ title: str(t.title, 300), notes: str(t.notes, 4000), due: day(t.due), plants: t.cat === 'Plants' }))
+      .filter((t) => t.title);
+    return plantsIn.length || tasksIn.length ? { plants: plantsIn, tasks: tasksIn } : null;
+  } catch { return null; }
+}
+
+function clearImportHash() { history.replaceState(null, '', location.pathname + location.search); }
+
+function offerImport() {
+  if (ui.view !== 'board' || !/^#import=/.test(location.hash)) return;
+  const data = readImportHash();
+  if (!data) { clearImportHash(); return toast('This import link is damaged.'); }
+  const plantId = (p) => plants.stableId(`import-plant:${p.name.toLowerCase()}`);
+  const taskId = (t) => plants.stableId(`import-task:${t.title}:${t.due || ''}`);
+  const fmtDay = (d) => fmt(parseDay(d), { day: 'numeric', month: 'short', year: 'numeric' });
+  const have = (id, map) => map.get(id) && !map.get(id).deleted_at;
+  const newPlants = data.plants.filter((p) => !have(plantId(p), store.plants));
+  const newTasks = data.tasks.filter((t) => !have(taskId(t), store.tasks));
+  if (!newPlants.length && !newTasks.length) { clearImportHash(); return toast('Everything from this link is already added.'); }
+  openLayer(`
+    <form class="sheet" id="importSheet" role="dialog" aria-modal="true" aria-labelledby="im-h">
+      <h3 id="im-h">Add from link</h3>
+      ${newPlants.length ? `<div class="field"><label>Plants</label><ul class="imlist">${newPlants.map((p) => `<li><b>${esc(p.name)}</b>
+        ${p.care.map((c) => `<span>${plants.iconOf(c.key)} ${esc(c.name)} · every ${c.every} days</span>`).join('')}</li>`).join('')}</ul></div>` : ''}
+      ${newTasks.length ? `<div class="field"><label>Tasks</label><ul class="imlist">${newTasks.map((t) => `<li><b>${esc(t.title)}</b>
+        ${t.due ? `<span>due ${fmtDay(t.due)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
+      <div class="actions"><span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Add</button></div>
+    </form>`);
+  const sheet = $('#importSheet');
+  sheet.querySelector('[data-close]').addEventListener('click', clearImportHash);
+  sheet.addEventListener('submit', (e) => {
+    e.preventDefault();
+    for (const p of newPlants) {
+      const w = p.care.find((c) => c.key === 'water');
+      const old = store.plants.get(plantId(p));
+      const fields = { name: p.name, notes: p.notes, care: p.care, water_every: w ? w.every : 7, watered_on: w ? w.last : null, deleted_at: null };
+      if (old) store.updatePlant(old.id, fields); else store.createPlant({ id: plantId(p), ...fields });
+    }
+    const t0 = today(), wEnd = weekEnd(t0);
+    for (const t of newTasks) {
+      const due = t.due ? parseDay(t.due) : null;
+      const status = due && due <= t0 ? 'today' : due && due <= wEnd ? 'week' : 'backlog';
+      const id = taskId(t);
+      const fields = { title: t.title, notes: t.notes, due_date: t.due, status, sort_key: store.topSortKey(status),
+        category_id: t.plants ? plants.plantsCategory() : null, completed_at: null, deleted_at: null };
+      if (store.tasks.get(id)) store.updateTask(id, fields); else store.createTask({ id, ...fields });
+    }
+    clearImportHash();
+    closeSheet();
+    plants.reconcile();
+    toast(`Added ${[newPlants.length && `${newPlants.length} plant${newPlants.length > 1 ? 's' : ''}`, newTasks.length && `${newTasks.length} task${newTasks.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}`);
+  });
+}
+window.addEventListener('hashchange', offerImport);
 
 // ─── Checklists ──────────────────────────────────────────
 
