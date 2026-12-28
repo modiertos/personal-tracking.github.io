@@ -11,7 +11,7 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
   Changes are queued and synced to Supabase when online: at startup, after every edit, when the app comes
   back to the front, when the connection returns, and every 30 seconds.
 - **Sections**, switched with the menu at the bottom:
-  - **Board** — tasks in three lanes. The category filters at the top can be combined (tap several); *All* clears them.
+  - **Board** — tasks in three lanes: Backlog, This week, Today.
   - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
   - **Plants** — each plant has care activities (water, fertilise, mist, clean, rotate, repot or your own), each with
     its own interval. Care that falls due this week is added to the board automatically (category Plants, This week,
