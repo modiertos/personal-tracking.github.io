@@ -412,6 +412,10 @@ create table if not exists public.plants (
   primary key (user_id, id)
 );
 create index if not exists plants_pull_idx on public.plants (user_id, server_updated_at);
+-- Care activities (watering, fertilising, repotting, ...): [{key, name, every, last, task}]
+-- Null means "not sent" (older app versions), so an update without it keeps what is stored.
+alter table public.plants add column if not exists care jsonb;
+alter table public.plants alter column care drop not null;
 
 drop trigger if exists plants_touch on public.plants;
 create trigger plants_touch before insert or update on public.plants
@@ -437,15 +441,16 @@ begin
     raise exception 'Not signed in';
   end if;
 
-  insert into plants (user_id, id, name, water_every, watered_on, notes, sort_key, created_at, updated_at, deleted_at)
-  select uid, r.id, r.name, coalesce(r.water_every, 7), r.watered_on, coalesce(r.notes, ''), coalesce(r.sort_key, 0),
-         coalesce(r.created_at, now()), r.updated_at, r.deleted_at
+  insert into plants (user_id, id, name, water_every, watered_on, notes, care, sort_key, created_at, updated_at, deleted_at)
+  select uid, r.id, r.name, coalesce(r.water_every, 7), r.watered_on, coalesce(r.notes, ''), r.care,
+         coalesce(r.sort_key, 0), coalesce(r.created_at, now()), r.updated_at, r.deleted_at
   from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
-       as r(id uuid, name text, water_every integer, watered_on date, notes text, sort_key double precision,
+       as r(id uuid, name text, water_every integer, watered_on date, notes text, care jsonb, sort_key double precision,
             created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
   on conflict (user_id, id) do update set
     name = excluded.name, water_every = excluded.water_every, watered_on = excluded.watered_on,
-    notes = excluded.notes, sort_key = excluded.sort_key, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+    notes = excluded.notes, care = coalesce(excluded.care, plants.care), sort_key = excluded.sort_key,
+    updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
   where plants.updated_at < excluded.updated_at;
 
   -- Forget deleted plants after 30 days.

@@ -228,7 +228,7 @@ const FIELDS = {
   checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
   ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
-  plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
+  plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'care', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

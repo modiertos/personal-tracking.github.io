@@ -13,8 +13,10 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
 - **Sections**, switched with the menu at the bottom:
   - **Board** — tasks in three lanes. The category filters at the top can be combined (tap several); *All* clears them.
   - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
-  - **Plants** — each plant has a watering interval. The list shows what needs water first; tap the drop when
-    you water one. The Plants button shows how many are due. Settings moved to the gear at the top.
+  - **Plants** — each plant has care activities (water, fertilise, mist, clean, rotate, repot or your own), each with
+    its own interval. Care that falls due this week is added to the board automatically (category Plants, This week,
+    moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
+    next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports shows the averages and a chart.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many

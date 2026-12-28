@@ -4,6 +4,7 @@ import * as sync from './sync.js';
 import * as db from './db.js';
 import { runDailyRules } from './rules.js';
 import { RANGES, rangeDates, renderReports } from './reports.js';
+import * as plants from './plants.js';
 import { today, iso, parseDay, addDays, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
 
 const COLS = [
@@ -69,7 +70,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); }
+    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); syncPlantTasks(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -213,6 +214,7 @@ async function applyRules() {
   const moved = await runDailyRules();
   store.recordSnapshot(iso(today()));   // a new day gets its own record of lane sizes
   renderPlants();                        // plants due today
+  plants.reconcile();                    // a new week: put this week's plant care on the board
   renderBoard();
   if (moved) toast(`${moved} task${moved > 1 ? 's' : ''} moved by due date`);
 }
@@ -463,24 +465,22 @@ function openCulture(item) {
 
 // ─── Plants ──────────────────────────────────────────────
 
-// Days until the next watering: 0 = today, negative = overdue. Never watered counts as today.
-const plantDaysLeft = (p) => (p.watered_on ? Math.round((addDays(parseDay(p.watered_on), p.water_every) - today()) / 864e5) : 0);
-const plantsDue = () => store.activePlants().filter((p) => plantDaysLeft(p) <= 0).length;
-
-function plantStatus(p) {
-  const d = plantDaysLeft(p);
-  if (!p.watered_on) return { text: 'Not watered yet', due: true };
-  if (d < 0) return { text: `Overdue by ${-d} day${d < -1 ? 's' : ''}`, due: true, late: true };
-  if (d === 0) return { text: 'Water today', due: true };
-  return { text: d === 1 ? 'Water tomorrow' : `Water in ${d} days`, due: false };
-}
+const dueItems = (p) => plants.careItems(p).filter((c) => c.every > 0 && plants.daysLeft(c) <= 0);
+const plantsDue = () => store.activePlants().filter((p) => dueItems(p).length).length;
+const whenText = (c) => {
+  const d = plants.daysLeft(c);
+  if (!c.last) return 'not done yet';
+  if (d < 0) return `overdue ${-d} day${d < -1 ? 's' : ''}`;
+  if (d === 0) return 'today';
+  return d === 1 ? 'tomorrow' : `in ${d} days`;
+};
 
 function renderPlantBadge() {
   const n = ui.view === 'board' ? plantsDue() : 0;
   const b = $('#plantBadge');
   b.hidden = !n;
   b.textContent = n;
-  $('[data-nav=plants]').setAttribute('aria-label', n ? `Plants, ${n} to water` : 'Plants');
+  $('[data-nav=plants]').setAttribute('aria-label', n ? `Plants, ${n} need care` : 'Plants');
 }
 
 function renderPlants() {
@@ -490,48 +490,70 @@ function renderPlants() {
   const typing = ae?.id === 'pquick' ? { value: ae.value, start: ae.selectionStart } : null;
   const draft = typing ? typing.value : ($('#pquick')?.value || '');
   const scrollTop = $('#plist').scrollTop;
-  const all = store.activePlants().sort((a, b) => plantDaysLeft(a) - plantDaysLeft(b) || a.name.localeCompare(b.name));
+  const soonest = (p) => Math.min(...plants.careItems(p).filter((c) => c.every > 0).map(plants.daysLeft), 9999);
+  const all = store.activePlants().sort((a, b) => soonest(a) - soonest(b) || a.name.localeCompare(b.name));
   const row = (p) => {
-    const s = plantStatus(p);
+    const items = plants.careItems(p).filter((c) => c.every > 0).sort((a, b) => plants.daysLeft(a) - plants.daysLeft(b));
+    const due = items.filter((c) => plants.daysLeft(c) <= 0);
+    const late = due.some((c) => c.last && plants.daysLeft(c) < 0);
+    const meta = items.length
+      ? items.map((c) => `<span class="${c.last && plants.daysLeft(c) < 0 ? 'late' : ''}">${plants.iconOf(c.key)} ${esc(c.name)} ${whenText(c)}</span>`).join('')
+      : '<span>No care set. Tap to add some.</span>';
     return `
-      <li class="plant${s.late ? ' late' : ''}" data-pid="${p.id}" tabindex="0">
+      <li class="plant${late ? ' late' : ''}" data-pid="${p.id}" tabindex="0">
         <div class="t">${esc(p.name)}</div>
-        <div class="pmeta">${s.text} · every ${p.water_every === 1 ? 'day' : `${p.water_every} days`}</div>
-        <button class="water" type="button" data-water="${p.id}" aria-label="Watered “${esc(p.name)}” today" title="Watered today">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7C9.5 6 6 9.8 6 14a6 6 0 0 0 12 0c0-4.2-3.5-8-6-11.3Z"/></svg>
-        </button>
+        <div class="pmeta">${meta}</div>
+        ${due.length ? `<div class="pdo">${due.map((c) => `<button class="care" type="button" data-care="${p.id}|${esc(c.key)}" title="${esc(c.name)}: done">
+          <span aria-hidden="true">${plants.iconOf(c.key)}</span> ${esc(c.name)} ✓</button>`).join('')}</div>` : ''}
       </li>`;
   };
-  const due = all.filter((p) => plantStatus(p).due);
-  const later = all.filter((p) => !plantStatus(p).due);
+  const due = all.filter((p) => dueItems(p).length);
+  const later = all.filter((p) => !dueItems(p).length);
   $('#plist').innerHTML = `
     <input class="quick cquick" id="pquick" data-padd placeholder="+ Add a plant" autocomplete="off" enterkeyhint="done">
-    ${!all.length ? '<p class="empty">No plants yet. Add one, then tap the drop when you water it.</p>' : ''}
-    ${due.length ? `<h2 class="phead">To water · ${due.length}</h2><ul class="citems">${due.map(row).join('')}</ul>` : all.length ? '<p class="empty">All plants are watered. 🌿</p>' : ''}
-    ${later.length ? `<h2 class="phead">Later</h2><ul class="citems">${later.map(row).join('')}</ul>` : ''}`;
+    ${!all.length ? '<p class="empty">No plants yet. Add one; its care tasks then appear on the board in the week they are due.</p>' : ''}
+    ${due.length ? `<h2 class="phead">Needs care · ${due.length}</h2><ul class="citems">${due.map(row).join('')}</ul>` : all.length ? '<p class="empty">Nothing to do for your plants today. 🌿</p>' : ''}
+    ${later.length ? `<h2 class="phead">Later</h2><ul class="citems">${later.map(row).join('')}</ul>` : ''}
+    ${all.length ? '<p class="pnote">Care that falls due this week is added to the board automatically (category Plants). Ticking it there or here updates the plant.</p>' : ''}`;
   const input = $('#pquick');
   input.value = draft;
   if (typing) { input.focus(); input.setSelectionRange(typing.start, typing.start); }
   $('#plist').scrollTop = scrollTop;
 }
 
-function waterPlant(id) {
-  const p = store.plants.get(id);
-  const prev = p.watered_on;
-  store.updatePlant(id, { watered_on: iso(today()) });
-  toast(`Watered: ${p.name}`, 'Undo', () => store.updatePlant(id, { watered_on: prev }));
+function doCare(plantId, key) {
+  const p = store.plants.get(plantId);
+  const c = plants.careItems(p).find((x) => x.key === key);
+  const undo = plants.markDone(p, key);
+  toast(`Done: ${plants.iconOf(key)} ${c.name} ${p.name}`, 'Undo', undo);
+}
+
+// Keep the board in step with the plants: after changes (from this device or a sync) and daily.
+let plantSyncT;
+function syncPlantTasks() {
+  clearTimeout(plantSyncT);
+  plantSyncT = setTimeout(() => { if (ui.view === 'board') plants.reconcile(); }, 300);
 }
 
 function openPlant(p) {
+  const items = plants.careItems(p);
+  const rowHTML = (c, i) => `
+    <div class="crow" data-i="${i}">
+      <span class="cicon" aria-hidden="true">${plants.iconOf(c.key)}</span>
+      <input class="c-name" aria-label="Activity" value="${esc(c.name)}" maxlength="60">
+      <label class="c-every">every <input type="number" inputmode="numeric" min="1" max="730" value="${c.every}" aria-label="Every how many days"> days</label>
+      <label class="c-last">last <input type="date" value="${c.last || ''}" aria-label="Last done"></label>
+      <button type="button" class="c-del" aria-label="Remove ${esc(c.name)}" title="Remove">×</button>
+    </div>`;
   openLayer(`
     <form class="sheet" id="plantSheet" role="dialog" aria-modal="true" aria-labelledby="pl-h" novalidate>
       <h3 id="pl-h">${esc(p.name)}</h3>
       <div class="field"><label for="p-name">Name</label><input id="p-name" required maxlength="200" value="${esc(p.name)}"></div>
-      <div class="prow">
-        <div class="field"><label for="p-every">Water every (days)</label><input id="p-every" type="number" inputmode="numeric" min="1" max="365" value="${p.water_every}"></div>
-        <div class="field"><label for="p-last">Last watered</label><input id="p-last" type="date" value="${p.watered_on || ''}"></div>
-      </div>
-      <div class="field"><label for="p-notes">Notes</label><textarea id="p-notes" placeholder="Where it stands, light, fertiliser…">${esc(p.notes)}</textarea></div>
+      <div class="field"><label>Care</label><div id="careRows">${items.map(rowHTML).join('')}</div>
+        <div class="cadd">${plants.ACTIVITIES.filter((a) => !items.some((c) => c.key === a.key)).map((a) =>
+          `<button type="button" class="chip" data-add-care="${a.key}">+ ${a.icon} ${a.name}</button>`).join('')}
+          <button type="button" class="chip" data-add-care="custom">+ Other…</button></div></div>
+      <div class="field"><label for="p-notes">Notes</label><textarea id="p-notes" placeholder="Where it stands, light, soil…">${esc(p.notes)}</textarea></div>
       <div class="actions">
         <button type="button" class="btn danger" id="p-del">Delete</button>
         <span class="spacer"></span>
@@ -540,9 +562,31 @@ function openPlant(p) {
       </div>
     </form>`);
   const sheet = $('#plantSheet');
-  const del = $('#p-del', sheet);
-  del.addEventListener('click', () => {
-    if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirm delete'; return; }
+  // Read the rows back into activities, keeping each one's key, task link and history.
+  const readRows = () => $$('.crow', sheet).map((r) => {
+    const c = items[Number(r.dataset.i)];
+    const every = Math.min(730, Math.max(1, Math.round(Number($('.c-every input', r).value) || c.every)));
+    return { ...c, name: $('.c-name', r).value.trim() || c.name, every, last: $('.c-last input', r).value || null };
+  });
+  sheet.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add-care]');
+    if (add) {
+      const a = plants.ACTIVITIES.find((x) => x.key === add.dataset.addCare);
+      const c = a ? { key: a.key, name: a.name, every: a.every, last: null } : { key: `c${Date.now().toString(36)}`, name: 'Care', every: 14, last: null };
+      items.push(c);
+      $('#careRows', sheet).insertAdjacentHTML('beforeend', rowHTML(c, items.length - 1));
+      if (a) add.hidden = true;
+      const newest = $$('.crow', sheet).at(-1);
+      (a ? $('.c-last input', newest) : $('.c-name', newest)).focus();
+      return;
+    }
+    const del = e.target.closest('.c-del');
+    if (del) del.closest('.crow').hidden = true;
+  });
+  const delBtn = $('#p-del', sheet);
+  delBtn.addEventListener('click', () => {
+    if (!delBtn.classList.contains('armed')) { delBtn.classList.add('armed'); delBtn.textContent = 'Confirm delete'; return; }
+    plants.removeTasks(p);
     store.updatePlant(p.id, { deleted_at: new Date().toISOString() });
     closeSheet();
     toast(`Deleted: ${p.name}`, 'Undo', () => store.updatePlant(p.id, { deleted_at: null }));
@@ -551,8 +595,15 @@ function openPlant(p) {
     e.preventDefault();
     const name = $('#p-name').value.trim();
     if (!name) return $('#p-name').focus();
-    const every = Math.min(365, Math.max(1, Math.round(Number($('#p-every').value) || p.water_every)));
-    store.updatePlant(p.id, { name, water_every: every, watered_on: $('#p-last').value || null, notes: $('#p-notes').value });
+    const care = readRows().filter((_, i) => !$$('.crow', sheet)[i].hidden);
+    // Activities taken off: their open tasks go away.
+    for (const c of items) {
+      if (care.some((x) => x.key === c.key)) continue;
+      const t = c.task && store.tasks.get(c.task);
+      if (t && !t.completed_at && !t.deleted_at) store.updateTask(t.id, { deleted_at: new Date().toISOString() });
+    }
+    store.updatePlant(p.id, { name, notes: $('#p-notes').value });
+    plants.saveCare(store.plants.get(p.id), care);
     closeSheet();
   });
 }
@@ -687,8 +738,8 @@ document.addEventListener('click', (e) => {
   const rng = el.closest('[data-range]');
   if (rng) { ui.range = rng.dataset.range; lsSet('wb.range', ui.range); return renderReport(); }
 
-  const water = el.closest('[data-water]');
-  if (water) return waterPlant(water.dataset.water);
+  const care = el.closest('[data-care]');
+  if (care) { const [pid, key] = care.dataset.care.split('|'); return doCare(pid, key); }
   const plant = el.closest('.plant');
   if (plant && !el.closest('#layer')) return openPlant(store.plants.get(plant.dataset.pid));
 
