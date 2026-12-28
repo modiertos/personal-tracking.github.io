@@ -44,7 +44,10 @@ button { cursor: pointer; }
 .muted { color: var(--muted); }
 
 /* Header */
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-block: 20px 12px; }
+.top { display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; padding-block: 20px 12px; }
+.top h1 { flex: none; white-space: nowrap; }
+.top .spacer { flex: 1 1 0; min-width: 0; }
+.top .iconbtn { flex: none; }
 h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
 /* Daily routine */
 .daily { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 0 14px; }
@@ -62,10 +65,11 @@ h1 { font: 700 1.6rem/1 var(--f-display); letter-spacing: -.01em; margin: 0; }
 .rate-grid button { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px 0; font-size: 1.05rem; font-weight: 600; }
 .rate-grid button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 @media (hover: hover) { .rate-grid button:hover { border-color: var(--accent); } }
-.sync { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: .85rem; font-weight: 500; white-space: nowrap; }
+.sync { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: .85rem; font-weight: 500; white-space: nowrap; }
 .iconbtn { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted); padding: 0; }
 @media (hover: hover) { .iconbtn:hover { color: var(--fg); } }
-.sync .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.sync #synctext { overflow: hidden; text-overflow: ellipsis; }
+.sync .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .sync[data-state="synced"] .dot { background: var(--accent); }
 .sync[data-state="pending"] .dot { background: var(--muted); }
 .sync[data-state="offline"] .dot, .sync[data-state="signedout"] .dot { background: var(--warn); }
