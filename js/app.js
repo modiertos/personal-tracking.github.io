@@ -38,13 +38,13 @@ const LISTS = [
 
 // Daily routine. The day turns over at 4:00, so late-evening ticks count for the evening before.
 const DAILY = [
-  { period: 'Morning', key: 'am', items: [['am-health', 'Health'], ['am-cat', 'Cat'], ['am-bp', 'Blood pressure']] },
-  { period: 'Evening', key: 'pm', items: [['pm-cat', 'Cat food & litter'], ['pm-bp', 'Blood pressure']] },
+  { period: 'Morning', key: 'am', items: [['am-health', 'Health'], ['am-cat', 'Cat']] },
+  { period: 'Evening', key: 'pm', items: [['pm-cat', 'Cat food & litter']] },
 ];
 const DAY_STARTS_AT = 4;
 const routineDay = () => { const d = new Date(); d.setHours(d.getHours() - DAY_STARTS_AT); return iso(d); };
 
-const readFilters = () => { try { return new Set(JSON.parse(lsGet('wb.filters') || '[]')); } catch { return new Set(); } };
+const readFilters = () => { lsSet('wb.filters', '[]'); return new Set(); };  // category filter row removed
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
   active: 'today',                              // lane shown on phones
@@ -352,11 +352,6 @@ function renderBoard() {
   const board = $('#board');
   const scroll = { left: board.scrollLeft, tops: Object.fromEntries($$('.col', board).map((c) => [c.id, c.scrollTop])) };
 
-
-  const cats = store.activeCats();
-  $('#filters').innerHTML = [{ id: 'all', name: 'All' }, ...cats].map((c) =>
-    `<button class="chip" type="button" data-f="${c.id}" aria-pressed="${c.id === 'all' ? !ui.filters.size : ui.filters.has(c.id)}">${
-      c.id !== 'all' ? `<span class="sw" style="--c:${catColor(c)}"></span>` : ''}${esc(c.name)}</button>`).join('');
 
   $('#tabs').innerHTML = COLS.map((c) =>
     `<button type="button" role="tab" data-tab="${c.id}" aria-selected="${ui.active === c.id}">${c.name}<span class="count">${visible(c.id).length}</span></button>`).join('');
