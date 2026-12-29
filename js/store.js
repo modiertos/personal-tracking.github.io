@@ -12,8 +12,7 @@ export const checklist = new Map();
 export const snapshots = new Map();
 export const ratings = new Map();
 export const plants = new Map();
-export const meals = new Map();
-const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings, plants, meals };
+const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings, plants };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -22,8 +21,7 @@ const emit = (local) => listeners.forEach((fn) => fn(local));
 const KEEP_DAYS = 30;
 
 export async function load() {
-  const [t, c, k, d, l, s, r, pl, ml] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants', 'meals'].map((n) => db.getAll(n)));
-  ml.forEach((x) => meals.set(x.id, x));
+  const [t, c, k, d, l, s, r, pl] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants'].map((n) => db.getAll(n)));
   pl.forEach((x) => plants.set(x.id, x));
   r.forEach((x) => ratings.set(x.id, x));
   s.forEach((x) => snapshots.set(x.id, x));
@@ -43,7 +41,7 @@ async function prune() {
     if (store === 'tasks' || store === 'snapshots' || store === 'ratings') continue;
     const gone = [];
     for (const r of map.values()) {
-      const end = r.deleted_at || r.completed_at || r.done_at || (store === 'checks' || store === 'meals' ? r.day : null);
+      const end = r.deleted_at || r.completed_at || r.done_at || (store === 'checks' ? r.day : null);
       if (end && !r.dirty && Date.parse(end) < cutoff) { gone.push(r.id); map.delete(r.id); }
     }
     if (gone.length) await db.deleteMany(store, gone);
@@ -59,7 +57,6 @@ export async function reset() {
   snapshots.clear();
   ratings.clear();
   plants.clear();
-  meals.clear();
   await db.clearAll();
   emit(false);
 }
@@ -134,19 +131,6 @@ export function updatePlant(id, patch) {
   return p ? write('plants', { ...p, ...patch }) : null;
 }
 
-// Weekly menu: one meal per day and slot ('breakfast', 'lunch', 'dinner').
-export const getMeal = (day, slot) => { const m = meals.get(`${day}:${slot}`); return m && !m.deleted_at ? m : null; };
-// Saves several meals at once and returns an undo function.
-export function setMeals(rows) {
-  const before = rows.map(({ day, slot }) => {
-    const id = `${day}:${slot}`;
-    const m = meals.get(id);
-    return m ? { ...m } : { id, day, slot, recipe: null, title: '', ingredients: '', steps: '', deleted_at: nowISO() };
-  });
-  writeMany('meals', rows.map((r, i) => ({ ...before[i], deleted_at: null, ...r })));
-  return () => writeMany('meals', before.map((m) => ({ ...m })));
-}
-
 // How many tasks are in each lane today; written only when the numbers change.
 export function recordSnapshot(day) {
   const n = { backlog: 0, week: 0, today: 0 };
@@ -161,19 +145,12 @@ export const dirtyRecords = (store) => [...maps[store].values()].filter((r) => r
 // ─── Local changes ───────────────────────────────────────
 
 function write(store, rec) {
-  writeMany(store, [rec]);
-  return rec;
-}
-
-function writeMany(store, recs) {
-  if (!recs.length) return;
-  for (const rec of recs) {
-    rec.updated_at = nowISO();
-    rec.dirty = 1;
-    maps[store].set(rec.id, rec);
-  }
-  db.putMany(store, recs).catch((e) => console.error('Saving on this device failed', e));
+  rec.updated_at = nowISO();
+  rec.dirty = 1;
+  maps[store].set(rec.id, rec);
+  db.putMany(store, [rec]).catch((e) => console.error('Saving on this device failed', e));
   emit(true);
+  return rec;
 }
 
 export function createTask(fields) {
@@ -252,7 +229,6 @@ const FIELDS = {
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
   ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
   plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'care', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
-  meals: ['id', 'day', 'slot', 'recipe', 'title', 'ingredients', 'steps', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 

@@ -5,7 +5,6 @@ import * as db from './db.js';
 import { runDailyRules } from './rules.js';
 import { RANGES, rangeDates, renderReports } from './reports.js';
 import * as plants from './plants.js';
-import * as meals from './meals.js';
 import { today, iso, parseDay, addDays, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
 
 const COLS = [
@@ -49,12 +48,11 @@ const readFilters = () => { lsSet('wb.filters', '[]'); return new Set(); };  // 
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
   active: 'today',                              // lane shown on phones
-  section: ['culture', 'lists', 'reports', 'plants', 'meals'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
+  section: ['culture', 'lists', 'reports', 'plants'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
   range: RANGES.some((r) => r.id === lsGet('wb.range')) ? lsGet('wb.range') : '30',
   custom: { from: lsGet('wb.rfrom') || '', to: lsGet('wb.rto') || '' },
   list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
   kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
-  mealWeek: 0,                                  // 0 = this week, 1 = next week
   view: null,
 };
 const saveFilters = () => lsSet('wb.filters', JSON.stringify([...ui.filters]));
@@ -72,7 +70,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); renderMeals(); syncPlantTasks(); }
+    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); syncPlantTasks(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -110,10 +108,12 @@ function showBoard() {
   ui.view = 'board';
   $('#loginView').hidden = true;
   $('#boardView').hidden = false;
+  $('#fab').hidden = false;
   $('#bottomnav').hidden = false;
   document.body.classList.add('board-mode');
   for (const id of ui.filters) if (!store.catById(id)) ui.filters.delete(id);
   showSection(ui.section);
+  $('#fab').hidden = ui.section === 'reports';
   applyRules();
   store.recordSnapshot(iso(today()));
   scheduleMidnight();
@@ -130,9 +130,8 @@ function showSection(name) {
   $('#listsPane').hidden = name !== 'lists';
   $('#reportsPane').hidden = name !== 'reports';
   $('#plantsPane').hidden = name !== 'plants';
-  $('#mealsPane').hidden = name !== 'meals';
-  $('#fab').hidden = name === 'reports' || name === 'meals';
-  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists', reports: 'Reports', plants: 'Plants', meals: 'Cooking' }[name] || 'Week Board';
+  $('#fab').hidden = name === 'reports';
+  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists', reports: 'Reports', plants: 'Plants' }[name] || 'Week Board';
   $('#fab').setAttribute('aria-label', { culture: 'Add to culture list', lists: 'Add to checklist', plants: 'Add a plant' }[name] || 'Add task');
   $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   renderDaily();
@@ -141,7 +140,6 @@ function showSection(name) {
   renderLists();
   renderReport();
   renderPlants();
-  renderMeals();
 }
 
 function renderReport() {
@@ -217,7 +215,6 @@ async function applyRules() {
   const moved = await runDailyRules();
   store.recordSnapshot(iso(today()));   // a new day gets its own record of lane sizes
   renderPlants();                        // plants due today
-  renderMeals();                         // which day is "today" on the menu
   plants.reconcile();                    // a new week: put this week's plant care on the board
   renderBoard();
   if (moved) toast(`${moved} task${moved > 1 ? 's' : ''} moved by due date`);
@@ -607,138 +604,6 @@ function openPlant(p) {
   });
 }
 
-// ─── Cooking: the weekly menu ────────────────────────────
-
-const lines = (s) => (s || '').split('\n').map((x) => x.trim()).filter(Boolean);
-const slotName = (slot) => meals.SLOTS.find((s) => s.id === slot).name;
-const dayName = (day) => fmt(parseDay(day), { weekday: 'long', day: 'numeric', month: 'short' });
-
-function renderMeals() {
-  if (ui.view !== 'board' || ui.section !== 'meals') return;
-  const scrollTop = $('#mlist').scrollTop;
-  $('#mealWeeks').innerHTML = ['This week', 'Next week'].map((n, i) =>
-    `<button class="chip" type="button" data-mweek="${i}" aria-pressed="${ui.mealWeek === i}">${n}</button>`).join('');
-
-  const t = iso(today());
-  const days = meals.weekDays(ui.mealWeek);
-  const planned = (d) => meals.SLOTS.some((s) => store.getMeal(d, s.id));
-  const ahead = days.filter((d) => d >= t);
-  const past = days.filter((d) => d < t && planned(d));
-  const any = ahead.some(planned);
-  const empty = meals.emptySlots(ui.mealWeek).length;
-  const card = (d) => `
-    <section class="mday${d === t ? ' now' : ''}">
-      <h2>${dayName(d)}${d === t ? ' <span class="mnow">Today</span>' : ''}</h2>
-      ${meals.SLOTS.map((s) => {
-        const m = store.getMeal(d, s.id);
-        const min = m && meals.minutesOf(m);
-        return `<button class="meal${m ? '' : ' none'}" type="button" data-meal="${d}:${s.id}">
-          <span class="mslot">${s.name}</span><span class="t">${m ? esc(m.title) : '+ Add'}</span>${min ? `<span class="mmin">${min} min</span>` : ''}</button>`;
-      }).join('')}
-    </section>`;
-  $('#mlist').innerHTML = `
-    <div class="mbar">
-      ${empty ? `<button class="btn primary" type="button" data-mact="plan">${any ? 'Fill empty meals' : 'Plan my menu'}</button>` : ''}
-      ${any ? '<button class="btn" type="button" data-mact="ideas">New ideas</button><button class="btn" type="button" data-mact="shop">Add to groceries</button>' : ''}
-    </div>
-    ${ahead.map(card).join('')}
-    ${past.length ? `<h2 class="phead">Earlier this week</h2>${past.map(card).join('')}` : ''}
-    <p class="pnote">Recipes are vegetarian and make 2 portions. New ideas keeps the meals you wrote or edited yourself.</p>`;
-  $('#mlist').scrollTop = scrollTop;
-}
-
-function mealAction(kind) {
-  if (kind === 'shop') return openShopping();
-  const undo = kind === 'plan' ? meals.planWeek(ui.mealWeek) : meals.newIdeas(ui.mealWeek);
-  toast(kind === 'plan' ? 'Menu planned' : 'New menu ideas', 'Undo', undo);
-}
-
-function openMeal(day, slot) {
-  const m = store.getMeal(day, slot);
-  const min = meals.minutesOf(m);
-  const ing = lines(m.ingredients), steps = lines(m.steps);
-  openLayer(`
-    <div class="sheet" id="mealSheet" role="dialog" aria-modal="true" aria-labelledby="me-h">
-      <div><h3 id="me-h">${esc(m.title)}</h3>
-        <p class="muted mwhen">${slotName(slot)}, ${dayName(day)}${min ? ` · ${min} min` : ''}</p></div>
-      ${ing.length ? `<div><span class="lbl">Ingredients</span><ul class="mrecipe">${ing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-      ${steps.length ? `<div><span class="lbl">Method</span><ol class="mrecipe">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}
-      <div class="actions">
-        <button type="button" class="btn" id="me-swap">Swap</button>
-        <button type="button" class="btn" id="me-edit">Edit</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn primary" data-close>Close</button>
-      </div>
-    </div>`);
-  $('#me-swap').addEventListener('click', () => {
-    const undo = meals.swap(day, slot, ui.mealWeek);
-    openMeal(day, slot);
-    toast(`Swapped: ${m.title}`, 'Undo', () => { undo(); if ($('#mealSheet')) closeSheet(); });
-  });
-  $('#me-edit').addEventListener('click', () => editMeal(day, slot));
-}
-
-function editMeal(day, slot) {
-  const m = store.getMeal(day, slot);
-  openLayer(`
-    <form class="sheet" id="mealForm" role="dialog" aria-modal="true" aria-labelledby="mf-h" novalidate>
-      <h3 id="mf-h">${slotName(slot)}, ${dayName(day)}</h3>
-      <div class="field"><label for="m-title">Meal</label><input id="m-title" required maxlength="200" value="${esc(m?.title)}" placeholder="What are you cooking?" enterkeyhint="done"></div>
-      <div class="field"><label for="m-ing">Ingredients, one per line</label><textarea id="m-ing" rows="6" maxlength="4000" placeholder="Eggs: 3&#10;Flour: 200 g">${esc(m?.ingredients)}</textarea></div>
-      <div class="field"><label for="m-steps">Method, one step per line</label><textarea id="m-steps" rows="5" maxlength="4000" placeholder="Optional">${esc(m?.steps)}</textarea></div>
-      <div class="actions">
-        ${m ? '<button type="button" class="btn danger" id="m-del">Remove</button>' : '<button type="button" class="btn" id="m-idea">Suggest one</button>'}
-        <span class="spacer"></span>
-        <button type="button" class="btn" data-close>Cancel</button>
-        <button type="submit" class="btn primary">Save</button>
-      </div>
-    </form>`);
-  $('#m-del')?.addEventListener('click', () => {
-    const undo = store.setMeals([{ day, slot, deleted_at: new Date().toISOString() }]);
-    closeSheet();
-    toast(`Removed: ${m.title}`, 'Undo', undo);
-  });
-  $('#m-idea')?.addEventListener('click', () => { meals.swap(day, slot, ui.mealWeek); openMeal(day, slot); });
-  $('#mealForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const title = $('#m-title').value.trim();
-    if (!title) return $('#m-title').focus();
-    const fields = { title, ingredients: $('#m-ing').value.trim(), steps: $('#m-steps').value.trim() };
-    // Unchanged suggestions stay suggestions; anything you edit becomes your own.
-    if (!m || Object.keys(fields).some((k) => fields[k] !== m[k])) store.setMeals([{ day, slot, recipe: null, ...fields }]);
-    closeSheet();
-  });
-  if (!m && !isPhone()) setTimeout(() => $('#m-title')?.focus(), 30);
-}
-
-// Puts items on the groceries checklist and returns an undo function.
-function addGroceries(titles) {
-  const ids = titles.map((t) => store.createListItem({ list: 'groceries', title: t.slice(0, 500) }).id);
-  return () => ids.forEach((id) => store.updateListItem(id, { deleted_at: new Date().toISOString() }));
-}
-
-// Choose which ingredients go on the groceries list (untick what is at home already).
-function openShopping() {
-  const { items, listed } = meals.shopping(ui.mealWeek);
-  if (!items.length) return toast(listed ? 'All ingredients are already on the groceries list.' : 'These meals have no ingredients listed.');
-  openLayer(`
-    <form class="sheet" id="shopSheet" role="dialog" aria-modal="true" aria-labelledby="sp-h">
-      <div><h3 id="sp-h">Add to groceries</h3>
-        <p class="muted mwhen">Untick what you already have.${listed ? ` ${listed} already on the list.` : ''}</p></div>
-      <div class="shop">${items.map((x, i) => `<label><input type="checkbox" value="${i}" checked> <span>${esc(x)}</span></label>`).join('')}</div>
-      <div class="actions"><span class="spacer"></span>
-        <button type="button" class="btn" data-close>Cancel</button>
-        <button type="submit" class="btn primary">Add</button></div>
-    </form>`);
-  $('#shopSheet').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const picked = $$('input:checked', e.target).map((b) => items[Number(b.value)]);
-    const undo = addGroceries(picked);
-    closeSheet();
-    if (picked.length) toast(`Added ${picked.length} item${picked.length > 1 ? 's' : ''} to groceries`, 'Undo', undo);
-  });
-}
-
 // ─── Import link ─────────────────────────────────────────
 // A link ending in #import=<base64url JSON> adds plants and tasks after you confirm. The data
 // stays in the part after #, which the browser never sends to any server. Ids come from the
@@ -770,7 +635,6 @@ function readImportHash() {
 function clearImportHash() { history.replaceState(null, '', location.pathname + location.search); }
 
 function offerImport() {
-  if (ui.view === 'board' && location.hash.startsWith('#menu=')) return offerMenu();
   if (ui.view !== 'board' || !/^#import=/.test(location.hash)) return;
   const data = readImportHash();
   if (!data) { clearImportHash(); return toast('This import link is damaged.'); }
@@ -818,42 +682,6 @@ function offerImport() {
   });
 }
 window.addEventListener('hashchange', offerImport);
-
-// A #menu= link (see meals.js) puts a menu and its groceries in the app after you confirm.
-function offerMenu() {
-  const all = meals.readMenuLink(location.hash);
-  if (!all) { clearImportHash(); return toast('This menu link is damaged.'); }
-  const rows = all.filter((r) => r.day >= iso(today()));
-  if (!rows.length) { clearImportHash(); return toast('The days in this menu have passed.'); }
-  const same = (r) => { const m = store.getMeal(r.day, r.slot); return m && m.title === r.title && m.ingredients === r.ingredients; };
-  if (rows.every(same)) { clearImportHash(); return toast('This menu is already added.'); }
-  const { items, listed } = meals.shoppingFor(rows);
-  const replaced = rows.filter((r) => store.getMeal(r.day, r.slot) && !same(r)).length;
-  openLayer(`
-    <form class="sheet" id="menuSheet" role="dialog" aria-modal="true" aria-labelledby="mn-h">
-      <div><h3 id="mn-h">Add this menu</h3>
-        ${replaced ? `<p class="muted mwhen">Replaces ${replaced} meal${replaced > 1 ? 's' : ''} you have planned.</p>` : ''}</div>
-      <ul class="imlist">${[...new Set(rows.map((r) => r.day))].map((d) => `<li><b>${dayName(d)}</b>
-        ${rows.filter((r) => r.day === d).map((r) => `<span>${slotName(r.slot)}: ${esc(r.title)}</span>`).join('')}</li>`).join('')}</ul>
-      ${items.length ? `<div><span class="lbl">Groceries</span><p class="muted mwhen">Untick what you already have.${listed ? ` ${listed} already on the list.` : ''}</p>
-        <div class="shop">${items.map((x, i) => `<label><input type="checkbox" value="${i}" checked> <span>${esc(x)}</span></label>`).join('')}</div></div>` : ''}
-      <div class="actions"><span class="spacer"></span>
-        <button type="button" class="btn" data-close>Cancel</button>
-        <button type="submit" class="btn primary">Add</button></div>
-    </form>`);
-  $('#menuSheet [data-close]').addEventListener('click', clearImportHash);
-  $('#menuSheet').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const picked = $$('input:checked', e.target).map((b) => items[Number(b.value)]);
-    const undoMeals = store.setMeals(rows);
-    const undoShop = addGroceries(picked);
-    clearImportHash();
-    closeSheet();
-    ui.mealWeek = rows[0].day > meals.weekDays(0)[6] ? 1 : 0;
-    showSection('meals');
-    toast(`Added ${rows.length} meals and ${picked.length} groceries`, 'Undo', () => { undoMeals(); undoShop(); });
-  });
-}
 
 // ─── Checklists ──────────────────────────────────────────
 
@@ -998,13 +826,6 @@ document.addEventListener('click', (e) => {
   if (ledit) return openListItem(store.checklist.get(ledit.dataset.ledit));
   const lact = el.closest('[data-lact]');
   if (lact) return listAction(lact.dataset.lact);
-
-  const mweek = el.closest('[data-mweek]');
-  if (mweek) { ui.mealWeek = Number(mweek.dataset.mweek); $('#mlist').scrollTop = 0; return renderMeals(); }
-  const mact = el.closest('[data-mact]');
-  if (mact) return mealAction(mact.dataset.mact);
-  const meal = el.closest('[data-meal]');
-  if (meal) { const [day, slot] = meal.dataset.meal.split(':'); return store.getMeal(day, slot) ? openMeal(day, slot) : editMeal(day, slot); }
 
   const rate = el.closest('[data-rate]');
   if (rate) return openRating(rate.dataset.rate);
@@ -1318,8 +1139,8 @@ async function openSettings() {
       : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”`
       : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}`
       : store_ === 'ratings' ? `Weather ${r.day} ${r.period === 'am' ? 'morning' : 'evening'}`
-      : store_ === 'plants' ? `Plant “${r.name}”` : store_ === 'meals' ? `Meal ${r.day} ${r.slot}` : `Task “${r.title}”`;
-    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants', 'meals'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+      : store_ === 'plants' ? `Plant “${r.name}”` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();
