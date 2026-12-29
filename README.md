@@ -17,9 +17,6 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     its own interval. Care that falls due this week is added to the board automatically (category Plants, This week,
     moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
     next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
-  - **Cooking** — a menu for the week: breakfast, lunch and dinner for each day. *Plan my menu* invents it from the
-    built-in recipes (for 2 people), *New ideas* changes it, and *Swap* changes a single meal. Tap a meal for the
-    recipe, or write your own. *Add to groceries* adds up the ingredients and puts them on the Groceries checklist.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports shows the averages and a chart.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
@@ -87,7 +84,6 @@ Devices download the new version in the background and show "A new version is re
 | `js/rules.js` | Daily automatic moves |
 | Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
 | Checklists | `checklist_items` table in `supabase/schema.sql`; lists defined in `LISTS` in `js/app.js` |
-| `js/meals.js`, `js/recipes.js` | Weekly menu (`meals` table) and its recipe ideas |
 | `js/config.js` | Supabase address and public key |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |
 | `vendor/supabase.js` | Supabase client 2.119.0, kept in the repo so it works offline |

@@ -1,6 +1,6 @@
 // Service worker: keeps the app itself available offline.
 // When you change any app file, bump VERSION so devices pick up the new files.
-const VERSION = 'v18';
+const VERSION = 'v20';
 const APP_CACHE = `weekboard-app-${VERSION}`;
 const FONT_CACHE = 'weekboard-fonts';
 
@@ -18,8 +18,6 @@ const ASSETS = [
   'js/rules.js',
   'js/reports.js',
   'js/plants.js',
-  'js/meals.js',
-  'js/recipes.js',
   'vendor/supabase.js',
   'manifest.webmanifest',
   'icons/icon.svg',
