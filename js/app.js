@@ -643,7 +643,7 @@ function renderMeals() {
     </div>
     ${ahead.map(card).join('')}
     ${past.length ? `<h2 class="phead">Earlier this week</h2>${past.map(card).join('')}` : ''}
-    <p class="pnote">Recipes are for 2 people. New ideas keeps the meals you wrote or edited yourself.</p>`;
+    <p class="pnote">Recipes are vegetarian and make 2 portions. New ideas keeps the meals you wrote or edited yourself.</p>`;
   $('#mlist').scrollTop = scrollTop;
 }
 
@@ -711,6 +711,12 @@ function editMeal(day, slot) {
   if (!m && !isPhone()) setTimeout(() => $('#m-title')?.focus(), 30);
 }
 
+// Puts items on the groceries checklist and returns an undo function.
+function addGroceries(titles) {
+  const ids = titles.map((t) => store.createListItem({ list: 'groceries', title: t.slice(0, 500) }).id);
+  return () => ids.forEach((id) => store.updateListItem(id, { deleted_at: new Date().toISOString() }));
+}
+
 // Choose which ingredients go on the groceries list (untick what is at home already).
 function openShopping() {
   const { items, listed } = meals.shopping(ui.mealWeek);
@@ -726,9 +732,10 @@ function openShopping() {
     </form>`);
   $('#shopSheet').addEventListener('submit', (e) => {
     e.preventDefault();
-    const added = $$('input:checked', e.target).map((b) => store.createListItem({ list: 'groceries', title: items[Number(b.value)].slice(0, 500) }).id);
+    const picked = $$('input:checked', e.target).map((b) => items[Number(b.value)]);
+    const undo = addGroceries(picked);
     closeSheet();
-    if (added.length) toast(`Added ${added.length} item${added.length > 1 ? 's' : ''} to groceries`, 'Undo', () => added.forEach((id) => store.updateListItem(id, { deleted_at: new Date().toISOString() })));
+    if (picked.length) toast(`Added ${picked.length} item${picked.length > 1 ? 's' : ''} to groceries`, 'Undo', undo);
   });
 }
 
@@ -763,6 +770,7 @@ function readImportHash() {
 function clearImportHash() { history.replaceState(null, '', location.pathname + location.search); }
 
 function offerImport() {
+  if (ui.view === 'board' && location.hash.startsWith('#menu=')) return offerMenu();
   if (ui.view !== 'board' || !/^#import=/.test(location.hash)) return;
   const data = readImportHash();
   if (!data) { clearImportHash(); return toast('This import link is damaged.'); }
@@ -810,6 +818,42 @@ function offerImport() {
   });
 }
 window.addEventListener('hashchange', offerImport);
+
+// A #menu= link (see meals.js) puts a menu and its groceries in the app after you confirm.
+function offerMenu() {
+  const all = meals.readMenuLink(location.hash);
+  if (!all) { clearImportHash(); return toast('This menu link is damaged.'); }
+  const rows = all.filter((r) => r.day >= iso(today()));
+  if (!rows.length) { clearImportHash(); return toast('The days in this menu have passed.'); }
+  const same = (r) => { const m = store.getMeal(r.day, r.slot); return m && m.title === r.title && m.ingredients === r.ingredients; };
+  if (rows.every(same)) { clearImportHash(); return toast('This menu is already added.'); }
+  const { items, listed } = meals.shoppingFor(rows);
+  const replaced = rows.filter((r) => store.getMeal(r.day, r.slot) && !same(r)).length;
+  openLayer(`
+    <form class="sheet" id="menuSheet" role="dialog" aria-modal="true" aria-labelledby="mn-h">
+      <div><h3 id="mn-h">Add this menu</h3>
+        ${replaced ? `<p class="muted mwhen">Replaces ${replaced} meal${replaced > 1 ? 's' : ''} you have planned.</p>` : ''}</div>
+      <ul class="imlist">${[...new Set(rows.map((r) => r.day))].map((d) => `<li><b>${dayName(d)}</b>
+        ${rows.filter((r) => r.day === d).map((r) => `<span>${slotName(r.slot)}: ${esc(r.title)}</span>`).join('')}</li>`).join('')}</ul>
+      ${items.length ? `<div><span class="lbl">Groceries</span><p class="muted mwhen">Untick what you already have.${listed ? ` ${listed} already on the list.` : ''}</p>
+        <div class="shop">${items.map((x, i) => `<label><input type="checkbox" value="${i}" checked> <span>${esc(x)}</span></label>`).join('')}</div></div>` : ''}
+      <div class="actions"><span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Add</button></div>
+    </form>`);
+  $('#menuSheet [data-close]').addEventListener('click', clearImportHash);
+  $('#menuSheet').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const picked = $$('input:checked', e.target).map((b) => items[Number(b.value)]);
+    const undoMeals = store.setMeals(rows);
+    const undoShop = addGroceries(picked);
+    clearImportHash();
+    closeSheet();
+    ui.mealWeek = rows[0].day > meals.weekDays(0)[6] ? 1 : 0;
+    showSection('meals');
+    toast(`Added ${rows.length} meals and ${picked.length} groceries`, 'Undo', () => { undoMeals(); undoShop(); });
+  });
+}
 
 // ─── Checklists ──────────────────────────────────────────
 

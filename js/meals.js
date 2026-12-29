@@ -4,7 +4,7 @@
 
 import * as store from './store.js';
 import { RECIPES } from './recipes.js';
-import { iso, today, addDays, weekStart } from './dates.js';
+import { iso, today, parseDay, addDays, weekStart } from './dates.js';
 
 export const SLOTS = [
   { id: 'breakfast', name: 'Breakfast' },
@@ -59,12 +59,13 @@ const parse = (line) => {
 };
 const nameKey = (title) => parse(title).name.toLowerCase();
 
-// Ingredients of the remaining meals of the week, added up per ingredient.
+// Ingredients of the remaining meals of the week (or of the given rows), added up per ingredient.
 // `listed`: how many were left out because they are already on the groceries list.
-export function shopping(offset) {
+export const shopping = (offset) => shoppingFor(slotsFromToday(offset).map(({ day, slot }) => store.getMeal(day, slot)));
+export function shoppingFor(rows) {
   const sums = new Map();
-  for (const { day, slot } of slotsFromToday(offset)) {
-    for (const line of (store.getMeal(day, slot)?.ingredients || '').split('\n').map((s) => s.trim()).filter(Boolean)) {
+  for (const m of rows) {
+    for (const line of (m?.ingredients || '').split('\n').map((s) => s.trim()).filter(Boolean)) {
       const { name, n, unit } = parse(line);
       const key = name.toLowerCase();
       if (!sums.has(key)) sums.set(key, { name, units: new Map() });
@@ -78,4 +79,46 @@ export function shopping(offset) {
     return amount ? `${name}: ${amount}` : name;
   });
   return { items, listed: all.length - items.length };
+}
+
+// ─── Menu link ───────────────────────────────────────────
+// #menu=<first day>/<breakfast>.<lunch>.<dinner>/<next day...>  Each meal is a recipe key from
+// recipes.js (2 portions), `key:1` for one portion, `left` for the second portion of the previous
+// day's dinner, or empty to leave that meal alone. Returns null if the link is damaged.
+
+const half = (line) => {
+  const { name, n, unit } = parse(line);
+  if (n == null) return line;
+  const x = /^(g|ml)$/.test(unit) ? Math.ceil(n / 20) * 10 : Math.ceil(n / 2);
+  return `${name}: ${x}${unit ? ` ${unit}` : ''}`;
+};
+
+export function readMenuLink(hash) {
+  const m = hash.match(/^#menu=(\d{4}-\d{2}-\d{2})((?:\/[a-z0-9.:-]*){1,14})$/);
+  if (!m || Number.isNaN(+parseDay(m[1])) || iso(parseDay(m[1])) !== m[1]) return null;
+  const rows = [];
+  let dinner = null;   // the previous day's
+  for (const [i, part] of m[2].slice(1).split('/').entries()) {
+    const day = iso(addDays(parseDay(m[1]), i));
+    const keys = part.split('.');
+    if (keys.length !== SLOTS.length) return null;
+    let cooked = null;
+    for (const [j, token] of keys.entries()) {
+      if (!token) continue;
+      const slot = SLOTS[j].id;
+      if (token === 'left') {
+        if (!dinner) return null;
+        rows.push({ day, slot, recipe: null, title: `Leftovers: ${dinner.title}`, ingredients: '', steps: "Reheat the second portion of yesterday's dinner until steaming hot." });
+        continue;
+      }
+      const [key, portions] = token.split(':');
+      const r = RECIPES.find((x) => x.key === key);
+      if (!r || (portions && portions !== '1')) return null;
+      if (slot === 'dinner' && !portions) cooked = r;
+      const ingredients = portions ? r.ingredients.split('\n').map(half).join('\n') : r.ingredients;
+      rows.push({ day, slot, recipe: null, title: r.title, ingredients, steps: r.steps });
+    }
+    dinner = cooked;
+  }
+  return rows;
 }

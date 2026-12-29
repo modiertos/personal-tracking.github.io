@@ -18,8 +18,9 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
     next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
   - **Cooking** — a menu for the week: breakfast, lunch and dinner for each day. *Plan my menu* invents it from the
-    built-in recipes (for 2 people), *New ideas* changes it, and *Swap* changes a single meal. Tap a meal for the
+    built-in vegetarian recipes (2 portions each), *New ideas* changes it, and *Swap* changes a single meal. Tap a meal for the
     recipe, or write your own. *Add to groceries* adds up the ingredients and puts them on the Groceries checklist.
+    A `#menu=` link (format in `js/meals.js`) adds a ready-made menu and its groceries after you confirm.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports shows the averages and a chart.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
