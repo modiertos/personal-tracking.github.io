@@ -18,7 +18,8 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
     next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
-    (nothing is fetched from the internet). Reports shows the averages and a chart.
+    (nothing is fetched from the internet). Reports charts the average of the whole day;
+    the *Morning* and *Evening* filters show just that part of the day.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
     tasks were open over time, including the Backlog lane (recorded daily from the moment this feature arrived).
   - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
