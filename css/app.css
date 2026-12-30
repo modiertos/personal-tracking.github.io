@@ -199,6 +199,7 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 .rcard h2 { font: 700 1.05rem var(--f-display); margin: 0; }
 .rcard h3 { font-size: .8rem; color: var(--muted); font-weight: 600; margin: 16px 0 6px; }
 .rspan { color: var(--muted); font-size: .8rem; margin: 2px 0 10px; }
+.wfilter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
 .hero { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .hero strong { font: 700 2.2rem/1 var(--f-display); }
 .hero span { color: var(--muted); }
