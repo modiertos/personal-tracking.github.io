@@ -3,6 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as db from './db.js';
 import { runDailyRules } from './rules.js';
+import { GKINDS, kindById, kindOf } from './groceries.js';
 import { RANGES, rangeDates, renderReports } from './reports.js';
 import * as plants from './plants.js';
 import { today, iso, parseDay, addDays, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
@@ -52,6 +53,7 @@ const ui = {
   range: RANGES.some((r) => r.id === lsGet('wb.range')) ? lsGet('wb.range') : '30',
   custom: { from: lsGet('wb.rfrom') || '', to: lsGet('wb.rto') || '' },
   list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
+  gfilter: '',                                  // groceries: '' = all, or a GKINDS id
   kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
   view: null,
 };
@@ -696,19 +698,30 @@ function renderLists() {
     `<button class="chip" type="button" role="tab" data-ltab="${l.id}" aria-selected="${ui.list === l.id}" aria-pressed="${ui.list === l.id}">${l.name}<span class="count">${store.listTodo(l.id).length}</span></button>`).join('');
 
   const list = LISTS.find((l) => l.id === ui.list);
-  const todo = store.listTodo(list.id);
-  const done = store.listDone(list.id);
+  const groceries = list.id === 'groceries';
+  const allTodo = store.listTodo(list.id);
+  const todo = allTodo.filter(inFilter);
+  const done = store.listDone(list.id).filter(inFilter);
+  const filtered = groceries && kindById(ui.gfilter);
+  const kindButton = (i) => {
+    const k = kindOf(i);
+    return `<button class="lkind" type="button" data-lkind="${i.id}" aria-label="${k.name}: “${esc(i.title)}”. Tap to change" title="${k.name} (tap to change)">${k.icon}</button>`;
+  };
+  const filterChip = (id, name, icon) => `<button class="chip" type="button" data-gfilter="${id}" aria-pressed="${ui.gfilter === id}">${icon ? `<span aria-hidden="true">${icon}</span>` : ''}${name}<span class="count">${
+    allTodo.filter((i) => !id || kindOf(i).id === id).length}</span></button>`;
   const row = (i) => `
       <li class="litem${i.checked ? ' checked' : ''}" data-lid="${i.id}">
         <button class="ltoggle" type="button" data-ltoggle="${i.id}" aria-pressed="${i.checked}">
           <span class="box" aria-hidden="true"></span><span class="t">${esc(i.title)}</span>
         </button>
+        ${groceries ? kindButton(i) : ''}
         <button class="ledit" type="button" data-ledit="${i.id}" aria-label="Edit “${esc(i.title)}”" title="Edit">✎</button>
       </li>`;
   $('#llist').innerHTML = `
     <input class="quick cquick" id="lquick" data-ladd="${list.id}" placeholder="+ ${list.add}" autocomplete="off" enterkeyhint="done">
+    ${groceries ? `<div class="kinds gfilter" role="group" aria-label="Filter groceries">${filterChip('', 'All')}${GKINDS.map((k) => filterChip(k.id, k.name, k.icon)).join('')}</div>` : ''}
     ${todo.length ? `<ul class="litems">${todo.map(row).join('')}</ul>`
-      : `<p class="empty">${done.length ? 'All done here.' : 'Nothing on this list yet.'}</p>`}
+      : `<p class="empty">${done.length ? 'All done here.' : filtered ? `Nothing from ${filtered.name.toLowerCase()} on the list.` : 'Nothing on this list yet.'}</p>`}
     ${done.length ? `
       <div class="ldone-head"><span>${list.doneLabel} · ${done.length}</span><span class="spacer"></span>
         <button class="btn small" type="button" data-lact="uncheck">Uncheck all</button>
@@ -722,14 +735,27 @@ function renderLists() {
   $('#llist').scrollTop = scrollTop;
 }
 
+// The Food / Drugstore filter applies to groceries only.
+const inFilter = (i) => i.list !== 'groceries' || !ui.gfilter || kindOf(i).id === ui.gfilter;
+
+function switchItemKind(id) {
+  const i = store.checklist.get(id);
+  if (!i) return;
+  const was = kindOf(i);
+  const next = GKINDS.find((k) => k !== was);
+  store.updateListItem(id, { kind: next.id });
+  if (ui.gfilter) toast(`Moved to ${next.name}: ${i.title}`, 'Undo', () => store.updateListItem(id, { kind: was.id }));
+  else $(`[data-lkind="${id}"]`)?.focus();
+}
+
 function toggleListItem(id) {
   const i = store.checklist.get(id);
   if (i) store.updateListItem(id, { checked: !i.checked });
 }
 
-// Uncheck all (reuse the list, e.g. for the next trip) or remove the checked items.
+// Uncheck all (reuse the list, e.g. for the next trip) or remove the checked items. Only what the filter shows.
 function listAction(kind) {
-  const done = store.listDone(ui.list);
+  const done = store.listDone(ui.list).filter(inFilter);
   if (!done.length) return;
   const ids = done.map((i) => i.id);
   const n = ids.length;
@@ -750,6 +776,8 @@ function openListItem(item) {
       <div class="field"><label for="l-title">Item</label><input id="l-title" required maxlength="500" value="${esc(item.title)}" enterkeyhint="done"></div>
       <div class="field"><label for="l-list">List</label><select id="l-list">${
         LISTS.map((l) => `<option value="${l.id}" ${item.list === l.id ? 'selected' : ''}>${l.name}</option>`).join('')}</select></div>
+      ${item.list === 'groceries' ? `<div class="field"><label for="l-kind">Type</label><select id="l-kind">${
+        GKINDS.map((k) => `<option value="${k.id}" ${kindOf(item) === k ? 'selected' : ''}>${k.icon} ${k.name}</option>`).join('')}</select></div>` : ''}
       <div class="actions">
         <button type="button" class="btn danger" id="l-del">Delete</button>
         <span class="spacer"></span>
@@ -768,6 +796,8 @@ function openListItem(item) {
     const title = $('#l-title').value.trim();
     if (!title) return $('#l-title').focus();
     const fields = { title, list: $('#l-list').value };
+    const kind = $('#l-kind')?.value;
+    if (kind && kind !== kindOf(item).id) fields.kind = kind;   // otherwise keep guessing from the name
     if (fields.list !== item.list) { const last = store.listItems(fields.list).at(-1); fields.sort_key = last ? last.sort_key + 1 : 0; }
     store.updateListItem(item.id, fields);
     closeSheet();
@@ -822,6 +852,10 @@ document.addEventListener('click', (e) => {
   if (ltab) { ui.list = ltab.dataset.ltab; lsSet('wb.list', ui.list); $('#llist').scrollTop = 0; return renderLists(); }
   const ltoggle = el.closest('[data-ltoggle]');
   if (ltoggle) return toggleListItem(ltoggle.dataset.ltoggle);
+  const lkind = el.closest('[data-lkind]');
+  if (lkind) return switchItemKind(lkind.dataset.lkind);
+  const gfilter = el.closest('[data-gfilter]');
+  if (gfilter) { ui.gfilter = gfilter.dataset.gfilter; renderLists(); return $(`[data-gfilter="${ui.gfilter}"]`)?.focus(); }
   const ledit = el.closest('[data-ledit]');
   if (ledit) return openListItem(store.checklist.get(ledit.dataset.ledit));
   const lact = el.closest('[data-lact]');
@@ -946,7 +980,8 @@ document.addEventListener('keydown', (e) => {
     const title = input.value.trim();
     if (!title) return;
     input.value = '';   // clear first: saving re-draws the list, which keeps whatever is typed
-    store.createListItem({ title, list: input.dataset.ladd });
+    // With a filter on, a new item gets that type, so it shows up where you are adding it.
+    store.createListItem({ title, list: input.dataset.ladd, kind: (input.dataset.ladd === 'groceries' && ui.gfilter) || null });
     $('#lquick')?.focus();
     return;
   }

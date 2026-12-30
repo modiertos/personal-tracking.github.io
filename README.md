@@ -13,6 +13,8 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
 - **Sections**, switched with the menu at the bottom:
   - **Board** — tasks in three lanes: Backlog, This week, Today.
   - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
+    Groceries are marked 🍎 food or 🧴 drugstore, guessed from the name; tap the icon to change it, and use the
+    filters to see only one kind.
   - **Plants** — each plant has care activities (water, fertilise, mist, clean, rotate, repot or your own), each with
     its own interval. Care that falls due this week is added to the board automatically (category Plants, This week,
     moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
@@ -82,6 +84,7 @@ Devices download the new version in the background and show "A new version is re
 | `js/app.js` | Board, editing, settings, sign-in |
 | `js/store.js`, `js/db.js` | Data on the device (IndexedDB) |
 | `js/sync.js` | Push/pull with Supabase |
+| `js/groceries.js` | Food or drugstore: the words the guess is based on |
 | `js/rules.js` | Daily automatic moves |
 | Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
 | Checklists | `checklist_items` table in `supabase/schema.sql`; lists defined in `LISTS` in `js/app.js` |
