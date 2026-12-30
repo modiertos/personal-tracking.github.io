@@ -255,6 +255,9 @@ drop trigger if exists checklist_touch on public.checklist_items;
 create trigger checklist_touch before insert or update on public.checklist_items
   for each row execute function public.touch_server_updated_at();
 
+-- Groceries: 'food' or 'drug' (drugstore) once you choose it; null = guessed from the name.
+alter table public.checklist_items add column if not exists kind text check (char_length(kind) <= 20);
+
 alter table public.checklist_items enable row level security;
 drop policy if exists "own checklist" on public.checklist_items;
 create policy "own checklist" on public.checklist_items for all to authenticated
@@ -275,14 +278,15 @@ begin
     raise exception 'Not signed in';
   end if;
 
-  insert into checklist_items (user_id, id, list, title, checked, sort_key, created_at, updated_at, deleted_at)
-  select uid, r.id, r.list, r.title, coalesce(r.checked, false), coalesce(r.sort_key, 0),
+  insert into checklist_items (user_id, id, list, title, checked, kind, sort_key, created_at, updated_at, deleted_at)
+  select uid, r.id, r.list, r.title, coalesce(r.checked, false), r.kind, coalesce(r.sort_key, 0),
          coalesce(r.created_at, now()), r.updated_at, r.deleted_at
   from jsonb_to_recordset(coalesce(p_items, '[]'::jsonb))
-       as r(id uuid, list text, title text, checked boolean, sort_key double precision,
+       as r(id uuid, list text, title text, checked boolean, kind text, sort_key double precision,
             created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
   on conflict (user_id, id) do update set
     list = excluded.list, title = excluded.title, checked = excluded.checked, sort_key = excluded.sort_key,
+    kind = coalesce(excluded.kind, checklist_items.kind),   -- older app versions don't send it
     updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
   where checklist_items.updated_at < excluded.updated_at;
 

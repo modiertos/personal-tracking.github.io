@@ -99,7 +99,7 @@ export const listDone = (list) => listItems(list).filter((i) => i.checked);
 export function createListItem(fields) {
   const items = listItems(fields.list);
   return write('checklist', {
-    id: crypto.randomUUID(), list: 'groceries', title: '', checked: false, deleted_at: null,
+    id: crypto.randomUUID(), list: 'groceries', title: '', checked: false, kind: null, deleted_at: null,
     created_at: nowISO(), sort_key: items.length ? items.at(-1).sort_key + 1 : 0, ...fields,
   });
 }
@@ -225,7 +225,7 @@ const FIELDS = {
   categories: ['id', 'name', 'color', 'sort_key', 'updated_at', 'deleted_at'],
   culture: ['id', 'kind', 'title', 'notes', 'sort_key', 'done_at', 'created_at', 'updated_at', 'deleted_at'],
   checks: ['id', 'day', 'item', 'done', 'updated_at', 'deleted_at'],
-  checklist: ['id', 'list', 'title', 'checked', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
+  checklist: ['id', 'list', 'title', 'checked', 'kind', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
   ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
   plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'care', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
