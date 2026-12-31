@@ -44,7 +44,6 @@ const DAILY = [
   { period: 'Morning', key: 'am', items: [['am-health', 'Health'], ['am-cat', 'Cat']] },
   { period: 'Evening', key: 'pm', items: [['pm-cat', 'Cat food & litter']] },
 ];
-const FOOD = [['shake', 'Shake'], ['skyr', 'Skyr']];
 const DAY_STARTS_AT = 4;
 const routineDay = () => { const d = new Date(); d.setHours(d.getHours() - DAY_STARTS_AT); return iso(d); };
 
@@ -174,13 +173,7 @@ function renderDaily() {
     <div class="dgroup"><span class="lbl"><span class="long">${g.period}</span><span class="short" aria-hidden="true">${g.key.toUpperCase()}</span></span>${weatherChip(day, g)}${g.items.map(([id, name]) => {
       const on = store.isChecked(day, id);
       return `<button class="dcheck" type="button" data-check="${id}" aria-pressed="${on}"><span class="box" aria-hidden="true">✓</span><span class="name">${esc(name)}</span></button>`;
-    }).join('')}</div>`).join('') + foodButtons(day);
-}
-// Food buttons: shown once Training is set up.
-function foodButtons(day) {
-  if (!training.isSetUp()) return '';
-  return `<div class="dgroup"><span class="lbl"><span class="long">Food</span><span class="short" aria-hidden="true">EAT</span></span>${FOOD.map(([key, name]) =>
-    `<button class="dcheck" type="button" data-food="${key}" aria-pressed="${store.hasFood(day, key)}"><span class="box" aria-hidden="true">✓</span><span class="name">${name}</span></button>`).join('')}</div>`;
+    }).join('')}</div>`).join('');
 }
 // Overall weather: your own 1–10 rating for the morning and the evening.
 function weatherChip(day, g) {
@@ -880,8 +873,6 @@ document.addEventListener('click', (e) => {
   const rate = el.closest('[data-rate]');
   if (rate) return openRating(rate.dataset.rate);
 
-  const food = el.closest('[data-food]');
-  if (food) { store.toggleFood(routineDay(), food.dataset.food); return; }
   const chk = el.closest('[data-check]');
   if (chk) { store.toggleCheck(routineDay(), chk.dataset.check); return; }
 
@@ -1195,7 +1186,7 @@ async function openSettings() {
       : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}`
       : store_ === 'ratings' ? `Weather ${r.day} ${r.period === 'am' ? 'morning' : 'evening'}`
       : store_ === 'plants' ? `Plant “${r.name}”` : store_ === 'workouts' ? `Workout ${r.day} ${r.title}`
-      : store_ === 'measurements' ? `Measurement ${r.day}` : store_ === 'nutrition' ? `Food buttons ${r.day}`
+      : store_ === 'measurements' ? `Measurement ${r.day}` : store_ === 'nutrition' ? `Food ${r.day}`
       : store_ === 'training' ? r.kind === 'message' ? 'Coach message' : `Training plan: ${r.data?.name || r.kind}` : `Task “${r.title}”`;
     const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants', 'workouts', 'measurements', 'nutrition', 'training'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');

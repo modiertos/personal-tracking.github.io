@@ -1,4 +1,4 @@
-// The Training section: week plan, workout log, measurements, templates, import.
+// The Training section: week plan, workout log, progress, coach, import.
 // app.js passes in its helpers (sheets, toasts, escaping) through init().
 
 import * as store from './store.js';
@@ -11,7 +11,7 @@ import {
   kgText, repsText, num, parseKg, parseReps, LEG_REST_DAYS,
 } from './training-rules.js';
 
-const VIEWS = [['week', 'Week'], ['coach', 'Coach'], ['progress', 'Progress'], ['history', 'History'], ['measure', 'Measurements'], ['plan', 'Templates']];
+const VIEWS = [['week', 'Week'], ['progress', 'Progress'], ['coach', 'Coach']];
 const FEEL = [['easy', 'Easy'], ['good', 'Some left'], ['hard', 'Hard']];
 const PARTS = ['morning', 'late morning', 'afternoon', 'evening'];
 const SET_FIELDS = { kg: [['kg', 'kg'], ['reps', 'reps']], reps: [['reps', 'reps']], sec: [['sec', 'sec']], min: [['min', 'min']], check: [] };
@@ -36,21 +36,21 @@ export function render() {
     $('#ttabs').innerHTML = '';
     root.innerHTML = `
       <div class="rcard"><h2>Training</h2>
-        <p class="rsub">Plan workouts on days of the week, log them, and keep your measurements. Import your training file to start with your templates and history, or start with nothing.</p>
+        <p class="rsub">Plan workouts on days of the week, log them, and keep your measurements. Import your training file to start with your workouts and history, or start with nothing.</p>
         <div class="actions"><button class="btn primary" type="button" data-t="import">Import file</button>
           <button class="btn" type="button" data-t="start">Start empty</button></div>
         <p class="rnote">The file is read on this device and saved to your own account.</p></div>`;
     return;
   }
   $('#ttabs').innerHTML = VIEWS.map(([id, name]) =>
-    `<button class="chip" type="button" data-tview="${id}" aria-pressed="${view === id}">${name}</button>`).join('');
+    `<button class="chip" type="button" data-tview="${id}" aria-pressed="${view === id || (id === 'week' && view === 'plan')}">${name}</button>`).join('');
   if (view === 'coach') return coachUI.render(root);
   if (view === 'progress') {
     renderProgress(root, {
       workouts: training.workouts(), measurements: training.measurements(), points: training.items('point').map((p) => p.data),
       exercise: training.exercise, exercises: training.allExercises(),
     });
-  } else root.innerHTML = { week: weekHTML, history: historyHTML, measure: measureHTML, plan: planHTML }[view]();
+  } else root.innerHTML = { week: weekHTML, plan: planHTML }[view]();
   root.scrollTop = y;
   drawnAt = innerWidth;
 }
@@ -62,7 +62,7 @@ export function resized() { if (view === 'progress' && drawnAt !== innerWidth) r
 export const addLabel = 'Add to training';
 export function add() {
   if (!training.isSetUp()) return;
-  if (view === 'measure' || view === 'progress') openMeasurement(null, view === 'progress' ? { metric: 'weight' } : {});
+  if (view === 'progress') openMeasurement(null, { metric: 'weight' });
   else if (view === 'plan') openTemplate();
   else openPlan(week === 0 ? iso(today()) : iso(addDays(weekStart(today()), week * 7)));
 }
@@ -93,6 +93,7 @@ function weekHTML() {
   const done = doneInWeek(all, start), goal = training.weeklyGoal();
   const label = week === 0 ? 'This week' : week === 1 ? 'Next week' : week === -1 ? 'Last week' : `${shortDay(iso(start))} – ${shortDay(iso(weekEnd(start)))}`;
   const days = Array.from({ length: 7 }, (_, i) => iso(addDays(start, i)));
+  const breaks = training.items('break').filter((b) => b.data.from <= days[6] && b.data.to >= days[0]);
   return `
     <div class="rcard tgoal">
       <button class="iconbtn" type="button" data-tweek="-1" aria-label="Previous week">‹</button>
@@ -101,51 +102,32 @@ function weekHTML() {
         <div class="tdots" aria-hidden="true">${Array.from({ length: Math.max(goal, done) }, (_, i) => `<i class="${i < done ? 'on' : ''}"></i>`).join('')}</div></div>
       <button class="iconbtn" type="button" data-tweek="1" aria-label="Next week">›</button>
     </div>
+    ${week ? '<div class="actions tmadd"><button class="btn small" type="button" data-tview="week">Back to this week</button></div>' : ''}
+    ${breaks.map((b) => `<p class="tbreak">Break: ${esc(shortDay(b.data.from))} – ${esc(shortDay(b.data.to))}</p>`).join('')}
     ${days.map((d) => {
       const list = all.filter((w) => w.day === d);
       return `<section class="tday${d === now ? ' now' : ''}"><div class="tday-head"><h3>${esc(dayName(d))}${d === now ? ' · today' : ''}</h3>
         <button class="iconbtn" type="button" data-tadd="${d}" aria-label="Add a workout on ${esc(dayName(d))}">+</button></div>
         ${list.length ? `<ul class="citems">${list.map(workoutRow).join('')}</ul>` : ''}</section>`;
-    }).join('')}`;
+    }).join('')}
+    <div class="actions tmadd"><button class="linkbtn" type="button" data-tview="plan">Edit workouts and weekly goal</button></div>`;
 }
 
-function historyHTML() {
-  const rows = [
-    ...training.workouts().filter((w) => w.status === 'done').map((w) => ({ day: w.day, html: workoutRow(w) })),
-    ...training.items('break').map((b) => ({ day: b.data.from, html: `<li class="tbreak">Break until ${shortDay(b.data.to)}</li>` })),
-  ].sort((a, b) => b.day.localeCompare(a.day));
-  return rows.length
-    ? rows.map((r, i) => `${rows[i - 1]?.day === r.day ? '' : `<h2 class="phead">${esc(fmt(parseDay(r.day), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</h2>`}<ul class="citems">${r.html}</ul>`).join('')
-    : '<p class="empty">No workouts logged yet.</p>';
-}
-
-const fastedText = (m) => (m.fasted === true ? 'fasted' : m.fasted === false ? 'not fasted' : 'conditions not known');
-
-function measureHTML() {
-  const all = training.measurements();
-  const groups = METRICS.map((m) => m.key).concat(all.map((m) => m.metric)).filter((k, i, a) => a.indexOf(k) === i)
-    .map((k) => [metric(k), all.filter((m) => m.metric === k)]).filter(([, list]) => list.length);
-  return `
-    <div class="actions tmadd"><button class="btn primary" type="button" data-t="weight">+ Weight</button>
-      <button class="btn" type="button" data-t="measure">+ Other</button></div>
-    ${groups.map(([m, list]) => `<h2 class="phead">${esc(m.name)}${m.unit ? ` (${esc(m.unit)})` : ''}</h2><ul class="citems">${list.map((x) => `
-      <li class="plant" data-tm="${x.id}" tabindex="0" role="button"><div class="t">${x.value} ${esc(m.unit)}</div>
-        <div class="pmeta"><span>${esc(fmt(parseDay(x.day), { day: 'numeric', month: 'short', year: 'numeric' }))}</span>${m.key === 'weight' ? `<span>${fastedText(x)}</span>` : ''}${x.device ? `<span>${esc(x.device)}</span>` : ''}</div>
-        ${x.notes ? `<div class="cnote">${esc(x.notes)}</div>` : ''}</li>`).join('')}</ul>`).join('') || '<p class="empty">No measurements yet.</p>'}`;
-}
-
+// Not a tab: opened from the bottom of Week, since it is rarely needed.
 function planHTML() {
   const goal = training.weeklyGoal();
   return `
+    <div class="actions tmadd"><button class="btn" type="button" data-tview="week">‹ Back to Week</button></div>
     <div class="rcard tgoal"><div class="tgoal-mid"><h2>Weekly goal</h2><p class="rspan">${goal} workout${goal > 1 ? 's' : ''} a week, on any days</p></div>
       <button class="iconbtn" type="button" data-tgoal="-1" aria-label="One fewer">−</button>
       <button class="iconbtn" type="button" data-tgoal="1" aria-label="One more">+</button></div>
+    <p class="muted">The exercises each workout starts with when you plan or log it. Tap one to change it.</p>
     ${training.templates().map((t) => `
       <h2 class="phead">${esc(t.data.name)}</h2>
       <ul class="citems"><li class="plant" data-tt="${esc(t.data.key)}" tabindex="0" role="button">
         <ul class="titems">${t.data.items.map((i) => `<li><span>${esc(exName(i.exercise))}</span><span class="muted">${esc(planText(i))}</span></li>`).join('') || '<li class="muted">Empty</li>'}</ul></li></ul>`).join('')
-      || '<p class="empty">No templates yet.</p>'}
-    <div class="actions tmadd"><button class="btn" type="button" data-t="template">+ Template</button>
+      || '<p class="empty">No workouts yet.</p>'}
+    <div class="actions tmadd"><button class="btn" type="button" data-t="template">+ New workout</button>
       <button class="btn" type="button" data-t="import">Import file</button></div>`;
 }
 
@@ -165,7 +147,7 @@ function wireDelete(sheet, action) {
 
 function openPlan(day, w) {
   const list = training.templates();
-  if (!list.length) return toast('Add a template first, under Templates.');
+  if (!list.length) return toast('Add a workout first: Week → Edit workouts and weekly goal.');
   const own = w && !list.some((t) => t.data.key === w.type);
   openLayer(`
     <form class="sheet" id="tplan" role="dialog" aria-modal="true" aria-labelledby="tp-h" novalidate>
@@ -365,14 +347,14 @@ function openMeasurement(m, preset = {}) {
   if (!m) setTimeout(() => $('#tm-value')?.focus(), 30);
 }
 
-// ─── Templates ───────────────────────────────────────────
+// ─── Workout types (templates) ───────────────────────────────────────────
 
 function openTemplate(t) {
   const d = t?.data || { key: `own_${crypto.randomUUID().slice(0, 8)}`, name: '', order: 50, items: [] };
   const rows = d.items.map((i) => ({ ...i }));
   openLayer(`
     <form class="sheet" id="ttemp" role="dialog" aria-modal="true" aria-labelledby="tt-h" novalidate>
-      <h3 id="tt-h">${t ? 'Template' : 'New template'}</h3>
+      <h3 id="tt-h">${t ? 'Edit workout' : 'New workout'}</h3>
       <div class="field"><label for="tt-name">Name</label><input id="tt-name" required maxlength="100" value="${esc(d.name)}"></div>
       <div id="tt-rows"></div>
       <div class="field"><select id="tt-add" aria-label="Add an exercise"><option value="">+ Add an exercise</option>${training.allExercises().map((e) =>
@@ -440,7 +422,7 @@ function openImport(data) {
     <form class="sheet" id="timport" role="dialog" aria-modal="true" aria-labelledby="ti-h">
       <h3 id="ti-h">Import training file</h3>
       <p class="muted" style="margin:0">This will be added. What you already have stays as it is.</p>
-      <ul style="margin:0;padding-left:18px">${line(data.workouts.length, 'workout')}${line(kind('template'), 'template')}${line(data.measurements.length, 'measurement')}${line(data.nutrition.length, 'day of food', 'days of food')}${line(kind('point'), 'plan point')}${line(kind('break'), 'break')}${line(kind('exercise'), 'exercise')}</ul>
+      <ul style="margin:0;padding-left:18px">${line(data.workouts.length, 'workout')}${line(kind('template'), 'workout type')}${line(data.measurements.length, 'measurement')}${line(data.nutrition.length, 'day of food', 'days of food')}${line(kind('point'), 'plan point')}${line(kind('break'), 'break')}${line(kind('exercise'), 'exercise')}</ul>
       ${actionsHTML('', 'Add')}
     </form>`);
   $('#timport').addEventListener('submit', (e) => {
@@ -467,7 +449,6 @@ export function wire() {
     else if ((b = at('[data-tt]'))) openTemplate(training.template(b.dataset.tt));
     else if ((b = at('[data-t]'))) ({
       import: pickFile, start: () => training.setWeeklyGoal(2), template: () => openTemplate(),
-      measure: () => openMeasurement(), weight: () => openMeasurement(null, { metric: 'weight' }),
     })[b.dataset.t]();
   };
   $('#trainingPane').addEventListener('click', act);

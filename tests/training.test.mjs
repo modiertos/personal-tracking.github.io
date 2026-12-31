@@ -168,11 +168,11 @@ test('logged weight closes the weigh-in; nothing is added before training is set
 // ─── Charts ──────────────────────────────────────────────
 const charts = await import('../js/training-charts.js');
 
-test('devices are separate series; only fasted weigh-ins make the trend', () => {
-  const m = (day, value, device, fasted) => ({ metric: 'weight', day, value, device, fasted });
-  const s = charts.deviceSeries([m('2020-01-20', 52, 'A', true), m('2020-01-05', 50, 'A', true), m('2020-01-10', 60, 'B', true), m('2020-01-12', 59, 'A', false), m('2020-03-20', 40, 'A', true)], 'weight');
-  assert.deepEqual(s.map((x) => [x.name, x.points.length]), [['A', 4], ['B', 1]]);
-  assert.deepEqual(charts.trend(s[0].points), [{ day: '2020-01-05', value: 50 }, { day: '2020-01-20', value: 51 }, { day: '2020-03-20', value: 40 }]);
+test('one value a day on one line, whatever the device; a fasted weigh-in wins', () => {
+  const m = (day, value, device, fasted, created_at) => ({ metric: 'weight', day, value, device, fasted, created_at });
+  const p = charts.dayPoints([m('2020-01-20', 52, 'A', true, '1'), m('2020-01-05', 50, 'B', null, '2'), m('2020-01-20', 53, 'B', false, '3'), m('2020-01-10', 60, 'A', null, '4'), m('2020-01-10', 61, 'B', null, '5')], 'weight');
+  assert.deepEqual(p.map((x) => [x.day, x.value]), [['2020-01-05', 50], ['2020-01-10', 61], ['2020-01-20', 52]]);
+  assert.equal(p[2].note, 'fasted, A');
 });
 
 test('a lift without recorded reps is a try, not a working set', () => {

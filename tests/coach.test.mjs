@@ -127,7 +127,7 @@ test('applying: once, all together, and twice a week at most', () => {
 test('mood, food, tasks and private notes are not sent', () => {
   store.setRating(day(0), 'am', 3);
   store.createTask({ title: 'SECRET-task' });
-  store.toggleFood(day(0), 'shake');
+  store.createMany({ nutrition: [{ id: day(0), day: day(0), shake: true }] });
   store.createMeasurement({ day: day(0), metric: 'weight', value: 50, notes: 'SECRET-measure' });
   store.putTrainingItem({ id: 'break:1', kind: 'break', data: { from: day(-3), to: day(-2), reason: 'SECRET-break' } });
   const sent = JSON.stringify(coach.snapshot());

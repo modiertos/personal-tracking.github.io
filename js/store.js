@@ -159,9 +159,6 @@ export function updateMeasurement(id, patch) {
 }
 export const putTrainingItem = (item) => write('training', { deleted_at: null, ...item });
 
-const emptyDay = (day) => ({ id: day, day, shake: null, skyr: null, kcal_min: null, kcal_max: null, protein_g: null, full_day: null, notes: '', deleted_at: null });
-export const hasFood = (day, key) => Boolean(nutrition.get(day)?.[key]);
-export const toggleFood = (day, key) => write('nutrition', { ...emptyDay(day), ...nutrition.get(day), [key]: !hasFood(day, key) });
 
 // Many new records at once (import): saved together, one redraw.
 export function createMany(byStore) {
