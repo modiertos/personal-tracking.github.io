@@ -27,9 +27,10 @@ jobs:
       - name: Deploy
         # --no-verify-jwt: the function checks the sign-in itself, through the database, before
         # it does anything else (Supabase's own check doesn't support all kinds of sign-in keys).
+        # --yes: there is nobody here to answer the confirmation question.
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
             echo "::warning::The SUPABASE_ACCESS_TOKEN secret is not set, so the coach was not deployed."
             exit 0
           fi
-          npx --yes supabase@3.8.0 functions deploy coach --project-ref psvcdwrvvgacfvajlbfq --no-verify-jwt --use-api
+          npx --yes supabase@3.8.0 functions deploy coach --remote=psvcdwrvvgacfvajlbfq --no-verify-jwt --use-api --yes
