@@ -164,3 +164,35 @@ test('logged weight closes the weigh-in; nothing is added before training is set
   training.saveMeasurement(null, { metric: 'weight', value: 50, day: t.due_date });
   assert.ok(store.tasks.get(t.id).completed_at);
 });
+
+// ─── Charts ──────────────────────────────────────────────
+const charts = await import('../js/training-charts.js');
+
+test('devices are separate series; only fasted weigh-ins make the trend', () => {
+  const m = (day, value, device, fasted) => ({ metric: 'weight', day, value, device, fasted });
+  const s = charts.deviceSeries([m('2020-01-20', 52, 'A', true), m('2020-01-05', 50, 'A', true), m('2020-01-10', 60, 'B', true), m('2020-01-12', 59, 'A', false), m('2020-03-20', 40, 'A', true)], 'weight');
+  assert.deepEqual(s.map((x) => [x.name, x.points.length]), [['A', 4], ['B', 1]]);
+  assert.deepEqual(charts.trend(s[0].points), [{ day: '2020-01-05', value: 50 }, { day: '2020-01-20', value: 51 }, { day: '2020-03-20', value: 40 }]);
+});
+
+test('a lift without recorded reps is a try, not a working set', () => {
+  const w = (day, sets) => ({ day, status: 'done', title: 'x', exercises: [{ exercise: 'chest_press', sets }] });
+  const p = charts.liftPoints([w('2020-01-02', [{ kg: 12, reps: null }, { kg: 10, reps: 8 }]), w('2020-01-01', [{ kg: 10, reps: 8 }]), w('2020-01-03', []), { ...w('2020-01-04', [{ kg: 99, reps: 1 }]), status: 'planned' }], 'chest_press', 'kg');
+  assert.deepEqual(p.map((x) => [x.day, x.value, x.solid]), [['2020-01-01', 10, true], ['2020-01-02', 12, false]]);
+});
+
+test('the plan between two points, and nothing outside it', () => {
+  const plan = [{ day: '2020-01-01', plan: 10, min: 10, max: 10 }, { day: '2020-01-11', plan: 20, min: 15, max: 25 }];
+  assert.deepEqual(charts.planAt(plan, '2020-01-06'), { plan: 15, min: 12.5, max: 17.5 });
+  assert.equal(charts.planAt(plan, '2019-12-31'), null);
+  assert.equal(charts.planAt(plan, '2020-01-12'), null);
+  assert.equal(charts.againstPlan({ day: '2020-01-06', value: 18 }, plan), 'above the planned range');
+  assert.equal(charts.againstPlan({ day: '2020-02-06', value: 18 }, plan), '');
+});
+
+test('the axis covers the data with round steps', () => {
+  for (const v of [[50, 50], [0], [42.5, 55], [1788, 1967], [0, 3]]) {
+    const s = charts.scale(v);
+    assert.ok(s.min <= Math.min(...v) && s.max >= Math.max(...v) && s.ticks.length >= 3 && s.ticks.length <= 7, JSON.stringify([v, s]));
+  }
+});

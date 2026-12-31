@@ -23,6 +23,8 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     (or empty); until then nothing changes elsewhere. This week's workouts and a Sunday weigh-in appear on the board;
     marking them done opens the log, filled in from the template and last time. A workout whose day has passed leaves
     the board instead of becoming overdue. You get a warning when leg workouts have fewer than two days off in between.
+    *Progress* charts weight, push-ups and lifts against the plan and its range; results from different devices are
+    separate series, and only fasted weigh-ins count towards the trend.
     *Shake* and *Skyr* buttons join the daily row.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports charts the average of the whole day;
@@ -101,6 +103,7 @@ Devices download the new version in the background and show "A new version is re
 | Checklists | `checklist_items` table in `supabase/schema.sql`; lists defined in `LISTS` in `js/app.js` |
 | `js/training-rules.js` | Training rules and the import file format (plain functions) |
 | `js/training.js`, `js/training-ui.js` | Workouts and the board; the Training section |
+| `js/training-charts.js` | Progress charts |
 | `tests/` | Tests for the training rules: `node --test` (Node 22+, nothing to install) |
 | `js/config.js` | Supabase address and public key |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |

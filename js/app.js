@@ -164,7 +164,7 @@ function renderReport() {
   $('#report').scrollTop = y;
 }
 let resizeT;
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(renderReport, 150); });
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { renderReport(); trainingUI.resized(); }, 150); });
 
 function renderDaily() {
   if (ui.view !== 'board') return;
