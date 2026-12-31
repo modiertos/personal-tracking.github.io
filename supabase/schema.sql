@@ -701,5 +701,81 @@ end $$;
 revoke all on function public.push_training_items(jsonb) from public, anon;
 grant execute on function public.push_training_items(jsonb) to authenticated;
 
+-- ─── Coach: what the Claude API costs, and the monthly limit ─────────────
+-- Only these functions write to the table; the app can read its own rows. The limit is the
+-- training item 'coach:settings' (USD a month, 5 unless you change it).
+
+create table if not exists public.coach_usage (
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id          uuid not null default gen_random_uuid(),
+  started_at  timestamptz not null default now(),
+  cost        numeric(10, 6) not null,          -- USD; the reserved amount until the call ends
+  finished    boolean not null default false,
+  primary key (user_id, id)
+);
+create index if not exists coach_usage_month_idx on public.coach_usage (user_id, started_at);
+alter table public.coach_usage enable row level security;
+drop policy if exists "own coach usage" on public.coach_usage;
+create policy "own coach usage" on public.coach_usage for select to authenticated using (user_id = (select auth.uid()));
+revoke all on public.coach_usage from anon, authenticated;
+grant select on public.coach_usage to authenticated;
+
+create or replace function public.coach_spent()
+returns jsonb
+language sql stable
+security invoker
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'spent', (select coalesce(sum(cost), 0) from coach_usage
+               where user_id = auth.uid() and started_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'),
+    'limit', coalesce((select case when jsonb_typeof(data->'limit') = 'number' then least(greatest((data->>'limit')::numeric, 0), 50) end
+               from training_items where user_id = auth.uid() and id = 'coach:settings' and deleted_at is null), 5));
+$$;
+
+-- Before a call: refuse it if the limit is reached, otherwise reserve the most it could cost.
+create or replace function public.coach_begin()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  s jsonb;
+  new_id uuid;
+begin
+  if uid is null then
+    raise exception 'Not signed in' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('coach:' || uid::text));   -- two calls at once count one after the other
+  s := public.coach_spent();
+  if (s->>'spent')::numeric >= (s->>'limit')::numeric then
+    return s || jsonb_build_object('over', true);
+  end if;
+  insert into coach_usage (user_id, cost) values (uid, 0.40) returning id into new_id;
+  return s || jsonb_build_object('id', new_id);
+end $$;
+
+-- After a call: replace the reserved amount with the real cost, once.
+create or replace function public.coach_finish(p_id uuid, p_cost numeric)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update coach_usage set cost = least(greatest(coalesce(p_cost, cost), 0), 5), finished = true
+   where user_id = auth.uid() and id = p_id and not finished;
+  return (public.coach_spent()->>'spent')::numeric;
+end $$;
+
+revoke all on function public.coach_spent() from public, anon;
+revoke all on function public.coach_begin() from public, anon;
+revoke all on function public.coach_finish(uuid, numeric) from public, anon;
+grant execute on function public.coach_spent() to authenticated;
+grant execute on function public.coach_begin() to authenticated;
+grant execute on function public.coach_finish(uuid, numeric) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

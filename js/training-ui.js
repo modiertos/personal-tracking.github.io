@@ -3,13 +3,15 @@
 
 import * as store from './store.js';
 import * as training from './training.js';
+import { renderProgress } from './training-charts.js';
+import * as coachUI from './coach-ui.js';
 import { today, iso, parseDay, addDays, weekStart, weekEnd, fmt } from './dates.js';
 import {
   METRICS, metric, doneInWeek, isPast, isOptional, prefillSets, shorten, setsText, planText,
   kgText, repsText, num, parseKg, parseReps, LEG_REST_DAYS,
 } from './training-rules.js';
 
-const VIEWS = [['week', 'Week'], ['history', 'History'], ['measure', 'Measurements'], ['plan', 'Templates']];
+const VIEWS = [['week', 'Week'], ['coach', 'Coach'], ['progress', 'Progress'], ['history', 'History'], ['measure', 'Measurements'], ['plan', 'Templates']];
 const FEEL = [['easy', 'Easy'], ['good', 'Some left'], ['hard', 'Hard']];
 const PARTS = ['morning', 'late morning', 'afternoon', 'evening'];
 const SET_FIELDS = { kg: [['kg', 'kg'], ['reps', 'reps']], reps: [['reps', 'reps']], sec: [['sec', 'sec']], min: [['min', 'min']], check: [] };
@@ -17,7 +19,7 @@ const SET_FIELDS = { kg: [['kg', 'kg'], ['reps', 'reps']], reps: [['reps', 'reps
 let $, $$, esc, openLayer, closeSheet, toast, visible;
 let view = 'week';
 let week = 0;          // weeks from this one
-export function init(ctx) { ({ $, $$, esc, openLayer, closeSheet, toast, visible } = ctx); }
+export function init(ctx) { ({ $, $$, esc, openLayer, closeSheet, toast, visible } = ctx); coachUI.init({ ...ctx, redraw: () => { if (view === 'coach') render(); } }); }
 
 const dayName = (d) => fmt(parseDay(d));
 const shortDay = (d) => fmt(parseDay(d), { day: 'numeric', month: 'short' });
@@ -29,6 +31,7 @@ export function render() {
   if (!visible()) return;
   const root = $('#tlist');
   const y = root.scrollTop;
+  $('#fab').hidden = view === 'coach';   // it has its own Send button
   if (!training.isSetUp()) {
     $('#ttabs').innerHTML = '';
     root.innerHTML = `
@@ -41,14 +44,25 @@ export function render() {
   }
   $('#ttabs').innerHTML = VIEWS.map(([id, name]) =>
     `<button class="chip" type="button" data-tview="${id}" aria-pressed="${view === id}">${name}</button>`).join('');
-  root.innerHTML = { week: weekHTML, history: historyHTML, measure: measureHTML, plan: planHTML }[view]();
+  if (view === 'coach') return coachUI.render(root);
+  if (view === 'progress') {
+    renderProgress(root, {
+      workouts: training.workouts(), measurements: training.measurements(), points: training.items('point').map((p) => p.data),
+      exercise: training.exercise, exercises: training.allExercises(),
+    });
+  } else root.innerHTML = { week: weekHTML, history: historyHTML, measure: measureHTML, plan: planHTML }[view]();
   root.scrollTop = y;
+  drawnAt = innerWidth;
 }
+
+// Charts are drawn to the width of the screen. A phone keyboard changes only the height.
+let drawnAt = 0;
+export function resized() { if (view === 'progress' && drawnAt !== innerWidth) render(); }
 
 export const addLabel = 'Add to training';
 export function add() {
   if (!training.isSetUp()) return;
-  if (view === 'measure') openMeasurement();
+  if (view === 'measure' || view === 'progress') openMeasurement(null, view === 'progress' ? { metric: 'weight' } : {});
   else if (view === 'plan') openTemplate();
   else openPlan(week === 0 ? iso(today()) : iso(addDays(weekStart(today()), week * 7)));
 }
@@ -443,7 +457,7 @@ export function wire() {
   const act = (e) => {
     const at = (s) => e.target.closest(s);
     let b;
-    if ((b = at('[data-tview]'))) { view = b.dataset.tview; week = 0; render(); $('#tlist').scrollTop = 0; }
+    if ((b = at('[data-tview]'))) { view = b.dataset.tview; week = 0; render(); if (view === 'coach') coachUI.opened(); else $('#tlist').scrollTop = 0; }
     else if ((b = at('[data-tweek]'))) { week += Number(b.dataset.tweek); render(); }
     else if ((b = at('[data-tadd]'))) openPlan(b.dataset.tadd);
     else if ((b = at('[data-tgoal]'))) training.setWeeklyGoal(training.weeklyGoal() + Number(b.dataset.tgoal));

@@ -219,7 +219,7 @@ function lineChart(box, labels, longs, series, opts = {}) {
   hit.addEventListener('pointerleave', () => { tip.hidden = true; cross.hidden = true; dots.forEach((d) => { d.hidden = true; }); });
 }
 
-function row(color, value, label) {
+export function row(color, value, label) {
   const r = document.createElement('div');
   r.className = 'tip-row';
   if (color) { const k = document.createElement('span'); k.className = 'key'; k.style.background = color; r.append(k); }
@@ -228,8 +228,8 @@ function row(color, value, label) {
   r.append(b, t);
   return r;
 }
-function head(text) { const h = document.createElement('div'); h.className = 'tip-head'; h.textContent = text; return h; }
-function place(box, tip, x) {
+export function head(text) { const h = document.createElement('div'); h.className = 'tip-head'; h.textContent = text; return h; }
+export function place(box, tip, x) {
   tip.hidden = false;
   const w = tip.offsetWidth;
   tip.style.left = `${Math.max(0, Math.min(box.clientWidth - w, x - w / 2))}px`;
