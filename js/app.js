@@ -1196,7 +1196,7 @@ async function openSettings() {
       : store_ === 'ratings' ? `Weather ${r.day} ${r.period === 'am' ? 'morning' : 'evening'}`
       : store_ === 'plants' ? `Plant “${r.name}”` : store_ === 'workouts' ? `Workout ${r.day} ${r.title}`
       : store_ === 'measurements' ? `Measurement ${r.day}` : store_ === 'nutrition' ? `Food buttons ${r.day}`
-      : store_ === 'training' ? `Training plan: ${r.data?.name || r.kind}` : `Task “${r.title}”`;
+      : store_ === 'training' ? r.kind === 'message' ? 'Coach message' : `Training plan: ${r.data?.name || r.kind}` : `Task “${r.title}”`;
     const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants', 'workouts', 'measurements', 'nutrition', 'training'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };

@@ -25,6 +25,7 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     the board instead of becoming overdue. You get a warning when leg workouts have fewer than two days off in between.
     *Progress* charts weight, push-ups and lifts against the plan and its range; results from different devices are
     separate series, and only fasted weigh-ins count towards the trend.
+    *Coach* (optional, see below) looks at your training and suggests plan changes for you to accept.
     *Shake* and *Skyr* buttons join the daily row.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports charts the average of the whole day;
@@ -78,6 +79,22 @@ GitHub repository → **Settings → Pages** → Source: *Deploy from a branch*,
 - **Android (Chrome):** menu → *Install app*.
 - **PC (Chrome/Edge):** the install icon in the address bar.
 
+## Coach (optional)
+
+A chat in Training that uses the Claude API, which is paid separately from a Claude subscription. Without it the rest works as usual.
+
+1. In the [Claude Console](https://platform.claude.com) buy a small amount of credit (e.g. $5) and leave **auto-reload off**:
+   when the credit runs out, calls stop. Create an API key.
+2. Supabase dashboard → **Edge Functions → Secrets** → add `ANTHROPIC_API_KEY` with that key. Never put it in this repository or in the app.
+3. `.github/workflows/coach.yml` deploys the function on every change on `main` (or run it from the Actions tab).
+   It uses the same `SUPABASE_ACCESS_TOKEN` as the database workflow.
+
+- **Sent only when you press Send or Plan my week:** your message and the last few, workouts, measurements, the training plan and
+  your own note for the coach. *See what is sent* shows it in full. Weather, food, tasks and private notes are not sent.
+- **Changes are suggestions.** The app checks them with its own rules; nothing changes until you press Apply, at most twice a week.
+- **Monthly limit** ($5 unless you change it), checked on the server before each call. A warning shows from 80%. The amount is
+  worked out from list prices in `supabase/functions/coach/core.js`; the Console has the exact bill.
+
 ## Personal data
 
 This repository is public. Training history, weights, goals and health notes are imported in the app
@@ -104,6 +121,8 @@ Devices download the new version in the background and show "A new version is re
 | `js/training-rules.js` | Training rules and the import file format (plain functions) |
 | `js/training.js`, `js/training-ui.js` | Workouts and the board; the Training section |
 | `js/training-charts.js` | Progress charts |
+| `js/coach.js`, `js/coach-ui.js` | Coach: what is sent, checking and applying suggestions; the chat |
+| `supabase/functions/coach/` | Coach server function: sign-in, monthly limit, the call to Claude |
 | `tests/` | Tests for the training rules: `node --test` (Node 22+, nothing to install) |
 | `js/config.js` | Supabase address and public key |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |

@@ -17,7 +17,7 @@ const live = (map) => [...map.values()].filter((r) => !r.deleted_at);
 // ─── Reading ─────────────────────────────────────────────
 
 export const items = (kind) => live(store.trainingItems).filter((i) => i.kind === kind);
-export const isSetUp = () => live(store.trainingItems).length > 0;
+export const isSetUp = () => live(store.trainingItems).some((i) => i.kind !== 'message' && i.kind !== 'coach');
 export const workouts = () => live(store.workouts).sort((a, b) => a.day.localeCompare(b.day) || a.created_at.localeCompare(b.created_at));
 export const templates = () => items('template').sort((a, b) => (a.data.order ?? 99) - (b.data.order ?? 99) || a.data.name.localeCompare(b.data.name));
 export const template = (key) => templates().find((t) => t.data.key === key) || null;
@@ -116,8 +116,8 @@ export function linkedTo(taskId) {
 
 // ─── Changes ─────────────────────────────────────────────
 
-export function plan({ type, day }) {
-  const w = store.createWorkout({ type, title: template(type)?.data.name || pretty(type), day, status: 'planned' });
+export function plan({ type, day, exercises = [] }) {
+  const w = store.createWorkout({ type, title: template(type)?.data.name || pretty(type), day, exercises, status: 'planned' });
   reconcile();
   return w;
 }
