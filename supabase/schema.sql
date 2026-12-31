@@ -464,5 +464,242 @@ end $$;
 revoke all on function public.push_plants(jsonb) from public, anon;
 grant execute on function public.push_plants(jsonb) to authenticated;
 
+-- ─── Training: workouts, measurements, food buttons, plan ─────────────────
+
+-- One row per workout, planned or done. exercises: [{exercise, sets: [{kg, reps, sec, min}], feel, note}]
+create table if not exists public.workouts (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  day               date not null,
+  status            text not null check (status in ('planned', 'done')),
+  type              text not null check (char_length(type) <= 60),
+  title             text not null check (char_length(title) <= 200),
+  part              text check (char_length(part) <= 40),
+  exercises         jsonb not null default '[]',
+  notes             text not null default '',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists workouts_pull_idx on public.workouts (user_id, server_updated_at);
+
+drop trigger if exists workouts_touch on public.workouts;
+create trigger workouts_touch before insert or update on public.workouts
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.workouts enable row level security;
+drop policy if exists "own workouts" on public.workouts;
+create policy "own workouts" on public.workouts for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.workouts from anon;
+grant select, insert, update, delete on public.workouts to authenticated;
+
+create or replace function public.push_workouts(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into workouts (user_id, id, day, status, type, title, part, exercises, notes, created_at, updated_at, deleted_at)
+  select uid, r.id, r.day, r.status, r.type, r.title, r.part, coalesce(r.exercises, '[]'::jsonb),
+    coalesce(r.notes, ''), coalesce(r.created_at, now()), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id uuid, day date, status text, type text, title text, part text, exercises jsonb, notes text,
+            created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    day = excluded.day, status = excluded.status, type = excluded.type, title = excluded.title,
+    part = excluded.part, exercises = excluded.exercises, notes = excluded.notes,
+    updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where workouts.updated_at < excluded.updated_at;
+
+  delete from workouts where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_workouts(jsonb) from public, anon;
+grant execute on function public.push_workouts(jsonb) to authenticated;
+
+-- fasted: null = not known. Results from different devices are never compared.
+create table if not exists public.measurements (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                uuid not null,
+  day               date not null,
+  metric            text not null check (char_length(metric) <= 60),
+  value             double precision not null,
+  device            text check (char_length(device) <= 100),
+  fasted            boolean,
+  notes             text not null default '',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists measurements_pull_idx on public.measurements (user_id, server_updated_at);
+
+drop trigger if exists measurements_touch on public.measurements;
+create trigger measurements_touch before insert or update on public.measurements
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.measurements enable row level security;
+drop policy if exists "own measurements" on public.measurements;
+create policy "own measurements" on public.measurements for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.measurements from anon;
+grant select, insert, update, delete on public.measurements to authenticated;
+
+create or replace function public.push_measurements(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into measurements (user_id, id, day, metric, value, device, fasted, notes, created_at, updated_at, deleted_at)
+  select uid, r.id, r.day, r.metric, r.value, r.device, r.fasted, coalesce(r.notes, ''),
+    coalesce(r.created_at, now()), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id uuid, day date, metric text, value double precision, device text, fasted boolean,
+            notes text, created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    day = excluded.day, metric = excluded.metric, value = excluded.value,
+    device = excluded.device, fasted = excluded.fasted, notes = excluded.notes,
+    updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+  where measurements.updated_at < excluded.updated_at;
+
+  delete from measurements where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_measurements(jsonb) from public, anon;
+grant execute on function public.push_measurements(jsonb) to authenticated;
+
+create table if not exists public.nutrition_days (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                text not null check (char_length(id) <= 20),
+  day               date not null,
+  shake             boolean,
+  skyr              boolean,
+  kcal_min          double precision,
+  kcal_max          double precision,
+  protein_g         double precision,
+  full_day          boolean,
+  notes             text not null default '',
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists nutrition_pull_idx on public.nutrition_days (user_id, server_updated_at);
+
+drop trigger if exists nutrition_touch on public.nutrition_days;
+create trigger nutrition_touch before insert or update on public.nutrition_days
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.nutrition_days enable row level security;
+drop policy if exists "own nutrition_days" on public.nutrition_days;
+create policy "own nutrition_days" on public.nutrition_days for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.nutrition_days from anon;
+grant select, insert, update, delete on public.nutrition_days to authenticated;
+
+create or replace function public.push_nutrition(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into nutrition_days (user_id, id, day, shake, skyr, kcal_min, kcal_max, protein_g, full_day, notes, updated_at, deleted_at)
+  select uid, r.id, r.day, r.shake, r.skyr, r.kcal_min, r.kcal_max, r.protein_g, r.full_day,
+    coalesce(r.notes, ''), r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id text, day date, shake boolean, skyr boolean, kcal_min double precision,
+            kcal_max double precision, protein_g double precision, full_day boolean, notes text,
+            updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    day = excluded.day, shake = excluded.shake, skyr = excluded.skyr,
+    kcal_min = excluded.kcal_min, kcal_max = excluded.kcal_max, protein_g = excluded.protein_g,
+    full_day = excluded.full_day, notes = excluded.notes, updated_at = excluded.updated_at,
+    deleted_at = excluded.deleted_at
+  where nutrition_days.updated_at < excluded.updated_at;
+
+  delete from nutrition_days where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_nutrition(jsonb) from public, anon;
+grant execute on function public.push_nutrition(jsonb) to authenticated;
+
+-- Exercises, templates, plan points, plan mode and breaks: the shape of data depends on kind.
+create table if not exists public.training_items (
+  user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id                text not null check (char_length(id) <= 200),
+  kind              text not null check (char_length(kind) <= 20),
+  data              jsonb not null,
+  updated_at        timestamptz not null,
+  deleted_at        timestamptz,
+  server_updated_at timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists training_items_pull_idx on public.training_items (user_id, server_updated_at);
+
+drop trigger if exists training_items_touch on public.training_items;
+create trigger training_items_touch before insert or update on public.training_items
+  for each row execute function public.touch_server_updated_at();
+
+alter table public.training_items enable row level security;
+drop policy if exists "own training_items" on public.training_items;
+create policy "own training_items" on public.training_items for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.training_items from anon;
+grant select, insert, update, delete on public.training_items to authenticated;
+
+create or replace function public.push_training_items(p_rows jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  insert into training_items (user_id, id, kind, data, updated_at, deleted_at)
+  select uid, r.id, r.kind, r.data, r.updated_at, r.deleted_at
+  from jsonb_to_recordset(coalesce(p_rows, '[]'::jsonb))
+       as r(id text, kind text, data jsonb, updated_at timestamptz, deleted_at timestamptz)
+  on conflict (user_id, id) do update set
+    kind = excluded.kind, data = excluded.data, updated_at = excluded.updated_at,
+    deleted_at = excluded.deleted_at
+  where training_items.updated_at < excluded.updated_at;
+
+  delete from training_items where user_id = uid and deleted_at < now() - interval '30 days';
+end $$;
+
+revoke all on function public.push_training_items(jsonb) from public, anon;
+grant execute on function public.push_training_items(jsonb) to authenticated;
+
 -- Let the API see the new function right away.
 notify pgrst, 'reload schema';

@@ -19,6 +19,11 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     its own interval. Care that falls due this week is added to the board automatically (category Plants, This week,
     moving to Today on the day). Ticking the task, or the activity on the Plants screen, records it and schedules the
     next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
+  - **Training** — plan workouts on days, log them, keep measurements. Start it by importing a training file
+    (or empty); until then nothing changes elsewhere. This week's workouts and a Sunday weigh-in appear on the board;
+    marking them done opens the log, filled in from the template and last time. A workout whose day has passed leaves
+    the board instead of becoming overdue. You get a warning when leg workouts have fewer than two days off in between.
+    *Shake* and *Skyr* buttons join the daily row.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports charts the average of the whole day;
     the *Morning* and *Evening* filters show just that part of the day.
@@ -71,6 +76,12 @@ GitHub repository → **Settings → Pages** → Source: *Deploy from a branch*,
 - **Android (Chrome):** menu → *Install app*.
 - **PC (Chrome/Edge):** the install icon in the address bar.
 
+## Personal data
+
+This repository is public. Training history, weights, goals and health notes are imported in the app
+(Training → *Import file*) and stored only on your devices and in your own database rows. Don't put them in code or tests.
+Importing a file again adds only what is missing; it never changes what is already there.
+
 ## Releasing changes
 
 When you change any app file, bump `VERSION` in [`sw.js`](sw.js) (e.g. `v1` → `v2`).
@@ -88,6 +99,9 @@ Devices download the new version in the background and show "A new version is re
 | `js/rules.js` | Daily automatic moves |
 | Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
 | Checklists | `checklist_items` table in `supabase/schema.sql`; lists defined in `LISTS` in `js/app.js` |
+| `js/training-rules.js` | Training rules and the import file format (plain functions) |
+| `js/training.js`, `js/training-ui.js` | Workouts and the board; the Training section |
+| `tests/` | Tests for the training rules: `node --test` (Node 22+, nothing to install) |
 | `js/config.js` | Supabase address and public key |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and installable app |
 | `vendor/supabase.js` | Supabase client 2.119.0, kept in the repo so it works offline |

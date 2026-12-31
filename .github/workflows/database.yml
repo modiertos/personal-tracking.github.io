@@ -46,9 +46,11 @@ jobs:
           select
             (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
               where n.nspname = 'public' and p.proname in
-              ('push_changes', 'push_changes_v2', 'push_checks', 'push_checklist', 'push_snapshots', 'push_ratings', 'push_plants'))::int as functions_found_of_7,
+              ('push_changes', 'push_changes_v2', 'push_checks', 'push_checklist', 'push_snapshots', 'push_ratings', 'push_plants',
+               'push_workouts', 'push_measurements', 'push_nutrition', 'push_training_items'))::int as functions_found_of_11,
             (select count(*) from pg_tables where schemaname = 'public' and tablename in
-              ('tasks', 'categories', 'culture_items', 'daily_checks', 'checklist_items', 'board_snapshots', 'daily_ratings', 'plants'))::int as tables_found_of_8;
+              ('tasks', 'categories', 'culture_items', 'daily_checks', 'checklist_items', 'board_snapshots', 'daily_ratings', 'plants',
+               'workouts', 'measurements', 'nutrition_days', 'training_items'))::int as tables_found_of_12;
           SQL
           echo "Check:"; run_sql check.sql
-          jq -e '.[0].functions_found_of_7 == 7 and .[0].tables_found_of_8 == 8' out.json > /dev/null
+          jq -e '.[0].functions_found_of_11 == 11 and .[0].tables_found_of_12 == 12' out.json > /dev/null

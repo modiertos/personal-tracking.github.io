@@ -6,6 +6,8 @@ import { runDailyRules } from './rules.js';
 import { GKINDS, kindById, kindOf } from './groceries.js';
 import { RANGES, rangeDates, renderReports } from './reports.js';
 import * as plants from './plants.js';
+import * as training from './training.js';
+import * as trainingUI from './training-ui.js';
 import { today, iso, parseDay, addDays, weekStart, weekEnd, fmt, msUntilMidnight } from './dates.js';
 
 const COLS = [
@@ -42,6 +44,7 @@ const DAILY = [
   { period: 'Morning', key: 'am', items: [['am-health', 'Health'], ['am-cat', 'Cat']] },
   { period: 'Evening', key: 'pm', items: [['pm-cat', 'Cat food & litter']] },
 ];
+const FOOD = [['shake', 'Shake'], ['skyr', 'Skyr']];
 const DAY_STARTS_AT = 4;
 const routineDay = () => { const d = new Date(); d.setHours(d.getHours() - DAY_STARTS_AT); return iso(d); };
 
@@ -49,7 +52,7 @@ const readFilters = () => { lsSet('wb.filters', '[]'); return new Set(); };  // 
 const ui = {
   filters: readFilters(),                       // selected category ids; empty = all
   active: 'today',                              // lane shown on phones
-  section: ['culture', 'lists', 'reports', 'plants'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
+  section: ['culture', 'lists', 'reports', 'plants', 'training'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
   range: RANGES.some((r) => r.id === lsGet('wb.range')) ? lsGet('wb.range') : '30',
   custom: { from: lsGet('wb.rfrom') || '', to: lsGet('wb.rto') || '' },
   list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
@@ -64,6 +67,8 @@ const singleFilter = () => (ui.filters.size === 1 ? [...ui.filters][0] : null);
 
 async function boot() {
   registerServiceWorker();
+  trainingUI.init({ $, $$, esc, openLayer, closeSheet, toast, visible: () => ui.view === 'board' && ui.section === 'training' });
+  trainingUI.wire();
   if (!configured) {
     showLogin('This copy of the app is missing its Supabase key. Add it in js/config.js.');
     return;
@@ -72,7 +77,7 @@ async function boot() {
   await sync.init();
 
   store.onChange((local) => {
-    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); syncPlantTasks(); }
+    if (ui.view === 'board') { store.recordSnapshot(iso(today())); renderDaily(); renderBoard(); renderCulture(); renderLists(); renderReport(); renderPlants(); trainingUI.render(); syncPlantTasks(); }
     if (local) sync.schedule();
     else sync.refreshStatus();
   });
@@ -132,9 +137,10 @@ function showSection(name) {
   $('#listsPane').hidden = name !== 'lists';
   $('#reportsPane').hidden = name !== 'reports';
   $('#plantsPane').hidden = name !== 'plants';
+  $('#trainingPane').hidden = name !== 'training';
   $('#fab').hidden = name === 'reports';
-  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists', reports: 'Reports', plants: 'Plants' }[name] || 'Week Board';
-  $('#fab').setAttribute('aria-label', { culture: 'Add to culture list', lists: 'Add to checklist', plants: 'Add a plant' }[name] || 'Add task');
+  $('#viewTitle').textContent = { culture: 'Culture', lists: 'Checklists', reports: 'Reports', plants: 'Plants', training: 'Training' }[name] || 'Week Board';
+  $('#fab').setAttribute('aria-label', { culture: 'Add to culture list', lists: 'Add to checklist', plants: 'Add a plant', training: trainingUI.addLabel }[name] || 'Add task');
   $$('[data-nav]').forEach((b) => (b.dataset.nav === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   renderDaily();
   renderBoard();
@@ -142,6 +148,7 @@ function showSection(name) {
   renderLists();
   renderReport();
   renderPlants();
+  trainingUI.render();
 }
 
 function renderReport() {
@@ -167,7 +174,13 @@ function renderDaily() {
     <div class="dgroup"><span class="lbl"><span class="long">${g.period}</span><span class="short" aria-hidden="true">${g.key.toUpperCase()}</span></span>${weatherChip(day, g)}${g.items.map(([id, name]) => {
       const on = store.isChecked(day, id);
       return `<button class="dcheck" type="button" data-check="${id}" aria-pressed="${on}"><span class="box" aria-hidden="true">✓</span><span class="name">${esc(name)}</span></button>`;
-    }).join('')}</div>`).join('');
+    }).join('')}</div>`).join('') + foodButtons(day);
+}
+// Food buttons: shown once Training is set up.
+function foodButtons(day) {
+  if (!training.isSetUp()) return '';
+  return `<div class="dgroup"><span class="lbl"><span class="long">Food</span><span class="short" aria-hidden="true">EAT</span></span>${FOOD.map(([key, name]) =>
+    `<button class="dcheck" type="button" data-food="${key}" aria-pressed="${store.hasFood(day, key)}"><span class="box" aria-hidden="true">✓</span><span class="name">${name}</span></button>`).join('')}</div>`;
 }
 // Overall weather: your own 1–10 rating for the morning and the evening.
 function weatherChip(day, g) {
@@ -201,7 +214,7 @@ function openRating(key) {
 }
 
 // Reset in the morning: redraw when the routine day changes (checked every minute and on return to the app).
-setInterval(() => { if (ui.view === 'board' && $('#daily').dataset.day !== routineDay()) { renderDaily(); renderPlants(); } }, 60_000);
+setInterval(() => { if (ui.view === 'board' && $('#daily').dataset.day !== routineDay()) { renderDaily(); renderPlants(); trainingUI.render(); } }, 60_000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderDaily(); });
 
 // Phone: show one lane. Tabs and swipes both end up here.
@@ -214,10 +227,12 @@ function goToLane(id, smooth = true) {
 }
 
 async function applyRules() {
+  training.reconcile();                  // workouts whose day has passed leave the board first
   const moved = await runDailyRules();
   store.recordSnapshot(iso(today()));   // a new day gets its own record of lane sizes
   renderPlants();                        // plants due today
   plants.reconcile();                    // a new week: put this week's plant care on the board
+  trainingUI.render();
   renderBoard();
   if (moved) toast(`${moved} task${moved > 1 ? 's' : ''} moved by due date`);
 }
@@ -530,7 +545,7 @@ function doCare(plantId, key) {
 let plantSyncT;
 function syncPlantTasks() {
   clearTimeout(plantSyncT);
-  plantSyncT = setTimeout(() => { if (ui.view === 'board') plants.reconcile(); }, 300);
+  plantSyncT = setTimeout(() => { if (ui.view === 'board') { plants.reconcile(); training.reconcile(); } }, 300);
 }
 
 function openPlant(p) {
@@ -835,6 +850,7 @@ document.addEventListener('click', (e) => {
   const nav = el.closest('[data-nav]');
   if (nav) return nav.dataset.nav === 'settings' ? openSettings() : showSection(nav.dataset.nav);
   if (el.closest('#fab')) {
+    if (ui.section === 'training') return trainingUI.add();
     if (ui.section === 'lists') { $('#llist').scrollTop = 0; return $('#lquick')?.focus(); }
     if (ui.section === 'plants') { $('#plist').scrollTop = 0; return $('#pquick')?.focus(); }
     return ui.section === 'culture' ? openCulture(null) : openTask(null);
@@ -845,7 +861,7 @@ document.addEventListener('click', (e) => {
 
   const care = el.closest('[data-care]');
   if (care) { const [pid, key] = care.dataset.care.split('|'); return doCare(pid, key); }
-  const plant = el.closest('.plant');
+  const plant = el.closest('.plant[data-pid]');
   if (plant && !el.closest('#layer')) return openPlant(store.plants.get(plant.dataset.pid));
 
   const ltab = el.closest('[data-ltab]');
@@ -864,6 +880,8 @@ document.addEventListener('click', (e) => {
   const rate = el.closest('[data-rate]');
   if (rate) return openRating(rate.dataset.rate);
 
+  const food = el.closest('[data-food]');
+  if (food) { store.toggleFood(routineDay(), food.dataset.food); return; }
   const chk = el.closest('[data-check]');
   if (chk) { store.toggleCheck(routineDay(), chk.dataset.check); return; }
 
@@ -898,6 +916,7 @@ document.addEventListener('click', (e) => {
 });
 
 function markDone(id) {
+  if (trainingUI.openLinked(id)) return;   // a workout or weigh-in: log it, which closes the task
   const t = store.tasks.get(id);
   store.updateTask(id, { completed_at: new Date().toISOString() });
   toast(`Done: ${t.title}`, 'Undo', () => store.updateTask(id, { completed_at: null }));
@@ -965,7 +984,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#layer').innerHTML) return closeSheet();
   if (e.key === 'Enter' && e.target.matches('.card')) return openTask(store.tasks.get(e.target.dataset.id));
   if (e.key === 'Enter' && e.target.matches('.citem')) return openCulture(store.culture.get(e.target.dataset.cid));
-  if (e.key === 'Enter' && e.target.matches('.plant')) return openPlant(store.plants.get(e.target.dataset.pid));
+  if (e.key === 'Enter' && e.target.matches('.plant[data-pid]')) return openPlant(store.plants.get(e.target.dataset.pid));
   if (e.key === 'Enter' && e.target.matches('[data-padd]')) {
     const input = e.target;
     const name = input.value.trim();
@@ -1118,6 +1137,7 @@ function openTask(task) {
     };
     if (isNew) store.createTask({ ...fields, sort_key: store.topSortKey(status) });
     else {
+      if (fields.due_date !== task.due_date && trainingUI.taskMoved(task.id, fields.due_date)) return closeSheet();
       if (task.status !== status) fields.sort_key = store.topSortKey(status);
       store.updateTask(task.id, fields);
     }
@@ -1174,8 +1194,10 @@ async function openSettings() {
       : store_ === 'categories' ? `Category “${r.name}”` : store_ === 'culture' ? `Culture “${r.title}”`
       : store_ === 'checklist' ? `Checklist “${r.title}”` : store_ === 'snapshots' ? `Report history ${r.day}`
       : store_ === 'ratings' ? `Weather ${r.day} ${r.period === 'am' ? 'morning' : 'evening'}`
-      : store_ === 'plants' ? `Plant “${r.name}”` : `Task “${r.title}”`;
-    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
+      : store_ === 'plants' ? `Plant “${r.name}”` : store_ === 'workouts' ? `Workout ${r.day} ${r.title}`
+      : store_ === 'measurements' ? `Measurement ${r.day}` : store_ === 'nutrition' ? `Food buttons ${r.day}`
+      : store_ === 'training' ? `Training plan: ${r.data?.name || r.kind}` : `Task “${r.title}”`;
+    const waiting = ['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants', 'workouts', 'measurements', 'nutrition', 'training'].flatMap((st) => store.dirtyRecords(st).map((r) => label(st, r)));
     $('#pendingList', sheet).innerHTML = waiting.map((w) => `<li>${esc(w)}</li>`).join('');
   };
   renderCats();
