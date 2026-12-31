@@ -189,6 +189,47 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 .cadd { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .cadd .chip { font-size: .8rem; }
 
+/* Training */
+.tgoal { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.tgoal-mid { flex: 1; min-width: 0; }
+.tgoal .rspan { margin: 2px 0 0; }
+.tgoal .iconbtn { font-size: 1.2rem; width: 40px; height: 40px; flex: none; }
+.tdots { display: flex; gap: 6px; margin-top: 8px; }
+.tdots i { width: 28px; height: 6px; border-radius: 3px; background: var(--surface-2); }
+.tdots i.on { background: var(--accent); }
+.tday { border-bottom: 1px solid var(--line); padding: 4px 0 8px; }
+.tday-head { display: flex; align-items: center; justify-content: space-between; }
+.tday-head h3 { font-size: .85rem; font-weight: 600; color: var(--muted); margin: 0; }
+.tday.now .tday-head h3 { color: var(--accent); }
+.tday-head .iconbtn { border: 0; background: transparent; font-size: 1.3rem; width: 40px; height: 40px; }
+.tw.is-planned { border: 1.5px dashed var(--line); }
+.tw.past { opacity: .65; box-shadow: none; }
+.tok { color: var(--accent); font-weight: 700; }
+.ttag { color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; font-size: .72rem; font-weight: 500; margin-left: 4px; }
+.twarn { color: var(--warn); font-size: .85rem; margin: 6px 0 0; }
+.tbreak { color: var(--muted); font-size: .85rem; padding: 6px 14px; border: 1px dashed var(--line); border-radius: 10px; }
+.tmadd { margin: 4px 0 14px; }
+.titems { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.titems li { display: flex; justify-content: space-between; gap: 12px; }
+.titems .muted { text-align: right; font-variant-numeric: tabular-nums; }
+.tlog .tl-hint { margin: -6px 0 0; font-size: .85rem; }
+.tex { border-bottom: 1px solid var(--line); padding: 10px 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.tex.off strong { color: var(--muted); font-weight: 500; text-decoration: line-through; }
+.tex-head { display: flex; align-items: center; gap: 8px; }
+.tex-head .muted { font-size: .8rem; }
+.tex-hint { margin: 0; font-size: .8rem; }
+.tsets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tset { display: flex; gap: 4px; background: var(--bg); border-radius: 10px; padding: 4px; }
+.tset label { display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: .75rem; padding-right: 4px; }
+.tset input { width: 52px; height: 40px; text-align: center; font-size: 16px; font-weight: 600; color: var(--fg); border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 0 2px; }
+.tset-btns { display: flex; gap: 6px; }
+.tset-btns .iconbtn { width: 40px; height: 40px; font-size: 1.2rem; }
+.tlog .seg button { padding-block: 10px; }
+.tlog .actions { position: sticky; bottom: -20px; background: var(--surface); margin: 0 -20px -20px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); z-index: 1; }
+.tfields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tfields label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: .75rem; }
+.tfields input, .tnote { border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 8px; padding: 7px 8px; min-width: 0; width: 100%; font-size: 16px; }
+
 /* Import link */
 .imlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .imlist li { display: flex; flex-direction: column; gap: 1px; }

@@ -12,7 +12,11 @@ export const checklist = new Map();
 export const snapshots = new Map();
 export const ratings = new Map();
 export const plants = new Map();
-const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings, plants };
+export const workouts = new Map();
+export const measurements = new Map();
+export const nutrition = new Map();
+export const trainingItems = new Map();   // exercises, templates, plan points, plan mode, breaks
+const maps = { tasks, categories: cats, culture, checks, checklist, snapshots, ratings, plants, workouts, measurements, nutrition, training: trainingItems };
 
 const listeners = new Set();
 export const onChange = (fn) => listeners.add(fn);
@@ -22,6 +26,7 @@ const KEEP_DAYS = 30;
 
 export async function load() {
   const [t, c, k, d, l, s, r, pl] = await Promise.all(['tasks', 'categories', 'culture', 'checks', 'checklist', 'snapshots', 'ratings', 'plants'].map((n) => db.getAll(n)));
+  for (const name of ['workouts', 'measurements', 'nutrition', 'training']) (await db.getAll(name)).forEach((x) => maps[name].set(x.id, x));
   pl.forEach((x) => plants.set(x.id, x));
   r.forEach((x) => ratings.set(x.id, x));
   s.forEach((x) => snapshots.set(x.id, x));
@@ -57,6 +62,10 @@ export async function reset() {
   snapshots.clear();
   ratings.clear();
   plants.clear();
+  workouts.clear();
+  measurements.clear();
+  nutrition.clear();
+  trainingItems.clear();
   await db.clearAll();
   emit(false);
 }
@@ -129,6 +138,41 @@ export function createPlant(fields) {
 export function updatePlant(id, patch) {
   const p = plants.get(id);
   return p ? write('plants', { ...p, ...patch }) : null;
+}
+
+// Training
+export const createWorkout = (fields) => write('workouts', {
+  id: crypto.randomUUID(), day: null, status: 'planned', type: '', title: '', part: null, exercises: [], notes: '',
+  deleted_at: null, created_at: nowISO(), ...fields,
+});
+export function updateWorkout(id, patch) {
+  const w = workouts.get(id);
+  return w ? write('workouts', { ...w, ...patch }) : null;
+}
+export const createMeasurement = (fields) => write('measurements', {
+  id: crypto.randomUUID(), day: null, metric: 'weight', value: 0, device: null, fasted: null, notes: '',
+  deleted_at: null, created_at: nowISO(), ...fields,
+});
+export function updateMeasurement(id, patch) {
+  const m = measurements.get(id);
+  return m ? write('measurements', { ...m, ...patch }) : null;
+}
+export const putTrainingItem = (item) => write('training', { deleted_at: null, ...item });
+
+const emptyDay = (day) => ({ id: day, day, shake: null, skyr: null, kcal_min: null, kcal_max: null, protein_g: null, full_day: null, notes: '', deleted_at: null });
+export const hasFood = (day, key) => Boolean(nutrition.get(day)?.[key]);
+export const toggleFood = (day, key) => write('nutrition', { ...emptyDay(day), ...nutrition.get(day), [key]: !hasFood(day, key) });
+
+// Many new records at once (import): saved together, one redraw.
+export function createMany(byStore) {
+  const now = nowISO();
+  for (const [store, list] of Object.entries(byStore)) {
+    if (!list.length) continue;
+    const recs = list.map((r) => ({ deleted_at: null, ...(store === 'workouts' || store === 'measurements' ? { created_at: now } : {}), ...r, updated_at: now, dirty: 1 }));
+    recs.forEach((r) => maps[store].set(r.id, r));
+    db.putMany(store, recs).catch((e) => console.error('Saving on this device failed', e));
+  }
+  emit(true);
 }
 
 // How many tasks are in each lane today; written only when the numbers change.
@@ -229,6 +273,10 @@ const FIELDS = {
   snapshots: ['id', 'day', 'backlog', 'week', 'today', 'updated_at'],
   ratings: ['id', 'day', 'period', 'value', 'updated_at', 'deleted_at'],
   plants: ['id', 'name', 'water_every', 'watered_on', 'notes', 'care', 'sort_key', 'created_at', 'updated_at', 'deleted_at'],
+  workouts: ['id', 'day', 'status', 'type', 'title', 'part', 'exercises', 'notes', 'created_at', 'updated_at', 'deleted_at'],
+  measurements: ['id', 'day', 'metric', 'value', 'device', 'fasted', 'notes', 'created_at', 'updated_at', 'deleted_at'],
+  nutrition: ['id', 'day', 'shake', 'skyr', 'kcal_min', 'kcal_max', 'protein_g', 'full_day', 'notes', 'updated_at', 'deleted_at'],
+  training: ['id', 'kind', 'data', 'updated_at', 'deleted_at'],
 };
 export const toServer = (store, r) => Object.fromEntries(FIELDS[store].map((k) => [k, r[k] ?? null]));
 
