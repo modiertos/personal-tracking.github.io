@@ -139,7 +139,7 @@ export function review(changes) {
     const w = change.workout_id && store.workouts.get(change.workout_id);
     const t = change.template && training.template(change.template);
     const name = w?.title || t?.data.name || 'Workout';
-    if (['add', 'update_template'].includes(change.action) && !t) errors.push('This template does not exist.');
+    if (['add', 'update_template'].includes(change.action) && !t) errors.push('This workout does not exist.');
     if (['move', 'remove', 'update'].includes(change.action) && (!w || w.deleted_at || w.status !== 'planned')) errors.push('This workout is no longer planned.');
     if (['add', 'move'].includes(change.action)) {
       const d = change.day;
@@ -161,7 +161,7 @@ export function review(changes) {
       if (change.action === 'remove') plan.delete(id);
       if (change.action === 'update') plan.set(id, { day: w.day, legs: legs(items) });
     }
-    const text = { add: `Add ${name}`, move: `Move ${name}`, remove: `Remove ${name}`, update: `Change ${name}`, update_template: `Change the template ${name}` }[change.action] || 'Unknown change';
+    const text = { add: `Add ${name}`, move: `Move ${name}`, remove: `Remove ${name}`, update: `Change ${name}`, update_template: `Change ${name} from now on` }[change.action] || 'Unknown change';
     if (!['add', 'move', 'remove', 'update', 'update_template'].includes(change.action)) errors.push('Unknown change.');
     return { change, id, text, from: w?.day, day: ['add', 'move'].includes(change.action) ? change.day : w?.day, items, errors, warnings };
   });

@@ -21,12 +21,12 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     next one. The Plants button shows how many plants need care. Settings moved to the gear at the top.
   - **Training** — plan workouts on days, log them, keep measurements. Start it by importing a training file
     (or empty); until then nothing changes elsewhere. This week's workouts and a Sunday weigh-in appear on the board;
-    marking them done opens the log, filled in from the template and last time. A workout whose day has passed leaves
+    marking them done opens the log, filled in from the plan and last time. A workout whose day has passed leaves
     the board instead of becoming overdue. You get a warning when leg workouts have fewer than two days off in between.
-    *Progress* charts weight, push-ups and lifts against the plan and its range; results from different devices are
-    separate series, and only fasted weigh-ins count towards the trend.
+    *Progress* charts weight, lifts against the plan and its range, and any other measurement or exercise, one line each.
+    Devices share the line; the details and editing are under *All results*.
+    The exercises in each workout and the weekly goal are at the bottom of *Week*.
     *Coach* (optional, see below) looks at your training and suggests plan changes for you to accept.
-    *Shake* and *Skyr* buttons join the daily row.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
     (nothing is fetched from the internet). Reports charts the average of the whole day;
     the *Morning* and *Evening* filters show just that part of the day.

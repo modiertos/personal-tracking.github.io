@@ -6,8 +6,7 @@ import { row, head, place } from './reports.js';
 import { metric, METRICS, bestSet } from './training-rules.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
-const TREND_DAYS = 28;
+const COLOR = 'var(--s1)';
 const long = (day) => fmt(parseDay(day), { day: 'numeric', month: 'short', year: 'numeric' });
 const round = (v) => Math.round(v * 10) / 10;
 
@@ -25,28 +24,17 @@ export function liftPoints(workouts, key, unit) {
   }).sort((a, b) => a.day.localeCompare(b.day));
 }
 
-// One series per device, never mixed; the order (and so the colour) is by first use.
-// For weight, `solid` means comparable: measured fasted in the morning.
-export function deviceSeries(measurements, key) {
+// One line per measurement: one value a day, whatever the device. If a day has several, the
+// fasted one wins, otherwise the last one entered.
+export function dayPoints(measurements, key) {
   const map = new Map();
-  for (const m of measurements.filter((x) => x.metric === key).sort((a, b) => a.day.localeCompare(b.day))) {
-    const name = m.device || 'Device not recorded';
-    if (!map.has(name)) map.set(name, []);
-    const solid = key !== 'weight' || m.fasted === true;
-    map.get(name).push({ day: m.day, value: m.value, solid, note: key !== 'weight' ? '' : m.fasted === true ? 'fasted' : m.fasted === false ? 'not fasted' : 'conditions not known' });
+  for (const m of measurements.filter((x) => x.metric === key).sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))) {
+    const had = map.get(m.day);
+    if (!had || m.fasted === true || had.fasted !== true) map.set(m.day, m);
   }
-  return [...map].map(([name, points]) => ({ name, points }));
+  return [...map.values()].map((m) => ({ day: m.day, value: m.value, solid: true, note: measureNote(m) })).sort((a, b) => a.day.localeCompare(b.day));
 }
-
-// Weight trend: at each comparable weigh-in, the average of the last four weeks of them.
-export function trend(points) {
-  const good = points.filter((p) => p.solid);
-  return good.map((p) => {
-    const from = iso(addDays(parseDay(p.day), -TREND_DAYS + 1));
-    const w = good.filter((q) => q.day >= from && q.day <= p.day);
-    return { day: p.day, value: round(w.reduce((s, q) => s + q.value, 0) / w.length) };
-  });
-}
+const measureNote = (m) => [m.metric !== 'weight' ? '' : m.fasted === true ? 'fasted' : m.fasted === false ? 'not fasted' : '', m.device].filter(Boolean).join(', ');
 
 // The plan on a day, on the straight line between two plan points. Null outside the plan.
 export function planAt(plan, day) {
@@ -148,7 +136,8 @@ export function renderProgress(root, data) {
   const charts = [];
 
   const card = (id, title, c, hero, sub, picker = '') => {
-    const all = c.series.flatMap((s) => s.points.map((p) => ({ ...p, series: s.name }))).sort((a, b) => b.day.localeCompare(a.day));
+    const all = c.series.flatMap((s) => s.points);
+    const rows = (c.rows || all).slice().sort((a, b) => b.day.localeCompare(a.day));
     const first = [...all.map((p) => p.day), ...c.plan.map((p) => p.day), now].sort()[0];
     const back = RANGES.find((r) => r[0] === range)[2];
     const start = back ? iso(addDays(today(), -back)) : first;
@@ -159,10 +148,7 @@ export function renderProgress(root, data) {
     c.to = iso(addDays(parseDay(lastPlan ? (lastPlan < ahead ? lastPlan : ahead) : now), 3));
     const seen = all.filter((p) => p.day >= c.from);
     const open = seen.some((p) => !p.solid);
-    const many = c.series.length > 1;
     const legend = [
-      ...(many ? c.series.map((s) => key('kdot', s.color, s.name)) : []),
-      c.lineName && c.series.some((s) => s.line?.length > 1) ? key('kline', many ? 'var(--muted)' : c.series[0].color, c.lineName) : '',
       open ? key('kopen', 'var(--muted)', c.openName) : '',
       c.plan.length ? key('kplan', 'var(--muted)', 'Plan and its range') : '',
     ].filter(Boolean).join('');
@@ -172,41 +158,25 @@ export function renderProgress(root, data) {
       ${picker || `<h2 id="tc-${id}">${esc(title)}</h2>`}
       ${hero ? `<div class="hero"><strong>${esc(hero[0])}</strong><span>${esc(hero[1])}</span></div>` : ''}
       ${sub ? `<p class="rsub">${esc(sub)}</p>` : ''}
-      ${drawable ? `<div class="legend">${legend}</div><div class="chart" id="chart-${id}"></div>` : `<p class="rsub">Nothing in this period.</p>`}
-      ${all.length ? `<details class="rtable" data-card="${id}" ${opened.has(id) ? 'open' : ''}><summary>Show as table</summary><table><thead><tr><th>Day</th><th>${esc(c.unit)}</th><th>Details</th></tr></thead>
-        <tbody>${all.map((p) => `<tr><td>${long(p.day)}</td><td>${p.value}</td><td>${esc([p.note, many ? p.series : ''].filter(Boolean).join(', '))}</td></tr>`).join('')}</tbody></table></details>` : ''}
+      ${drawable ? `${legend ? `<div class="legend">${legend}</div>` : ''}<div class="chart" id="chart-${id}"></div>` : `<p class="rsub">Nothing in this period.</p>`}
+      ${rows.length ? `<details class="rtable" data-card="${id}" ${opened.has(id) ? 'open' : ''}><summary>${c.rows ? 'All results · tap to edit' : 'All results'}</summary><table><thead><tr><th>Day</th><th>${esc(c.unit)}</th><th>Details</th></tr></thead>
+        <tbody>${rows.map((p) => `<tr><td>${p.id ? `<button type="button" class="linkbtn" data-tm="${p.id}">${long(p.day)}</button>` : long(p.day)}</td><td>${p.value}</td><td>${esc(p.note)}</td></tr>`).join('')}</tbody></table></details>` : ''}
     </section>`;
   };
 
-  // Colours: three devices at most; any others share the neutral one and stay unconnected.
-  const measured = (k) => deviceSeries(data.measurements, k).map((s, i) => ({ ...s, color: COLORS[i] || 'var(--muted)', joined: i < COLORS.length }));
-
-  const weightCard = () => {
-    const series = measured('weight').map((s) => ({ ...s, line: s.joined ? trend(s.points) : [] }));
-    const all = series.flatMap((s) => s.points).sort((a, b) => a.day.localeCompare(b.day));
-    const last = all.at(-1), good = all.filter((p) => p.solid).at(-1);
-    const plan = planFor('weight', 'waga');
-    const sub = [
-      good && last !== good ? `Latest of all: ${last.value} kg on ${long(last.day)}, ${last.note}, so not comparable.` : '',
-      last && !good ? `Latest: ${last.value} kg on ${long(last.day)}, ${last.note}.` : '',
-      plan.length ? '' : 'No weight plan yet.',
-    ].filter(Boolean).join(' ');
-    return card('weight', 'Weight', { series, plan, unit: 'kg', label: 'Weight over time', lineName: 'Average of 4 weeks, fasted only', openName: 'Not fasted or not known' },
-      good && [`${good.value} kg`, `fasted, ${long(good.day)}${againstPlan(good, plan) && ` · ${againstPlan(good, plan)}`}`], sub || (all.length ? '' : 'No weigh-ins yet.'));
-  };
-  const measureCard = (id, k, title, picker) => {
-    const m = metric(k), series = measured(k).map((s) => ({ ...s, line: s.joined ? s.points : [] }));
-    const last = series.flatMap((s) => s.points).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
-    const plan = planFor(k, m.source);
-    return card(id, title || m.name, { series, plan, unit: m.unit, label: `${m.name} over time`, openName: '' },
-      last && [`${last.value} ${m.unit}`.trim(), `latest, ${long(last.day)}`], last ? (plan.length ? '' : k === 'pushups_max' ? 'No push-up plan yet.' : '') : 'No results yet. Add one under Measurements.', picker);
+  const measureCard = (id, k, picker) => {
+    const m = metric(k), points = dayPoints(data.measurements, k), plan = planFor(k, m.source), last = points.at(-1);
+    const rows = data.measurements.filter((x) => x.metric === k).map((x) => ({ id: x.id, day: x.day, value: x.value, note: measureNote(x) }));
+    const vs = againstPlan(last, plan);
+    return card(id, m.name, { series: [{ name: m.name, color: COLOR, points, line: points }], rows, plan, unit: m.unit, label: `${m.name} over time` },
+      last && [`${last.value} ${m.unit}`.trim(), `${long(last.day)}${vs && ` · ${vs}`}`], last ? '' : 'Nothing yet. Add one with +.', picker);
   };
   const liftCard = (id, k, picker) => {
     const ex = data.exercise(k), points = liftPoints(data.workouts, k, ex.unit), plan = planFor(k);
     const last = points.at(-1), good = points.filter((p) => p.solid).at(-1);
     const vs = againstPlan(good, plan);
     const unit = ex.unit;
-    return card(id, ex.name, { series: [{ name: ex.name, color: COLORS[0], points, line: points.filter((p) => p.solid) }], plan, unit, label: `${ex.name}: best set of each workout`, openName: 'Reps not recorded' },
+    return card(id, ex.name, { series: [{ name: ex.name, color: COLOR, points, line: points.filter((p) => p.solid) }], plan, unit, label: `${ex.name}: best set of each workout`, openName: 'Reps not recorded' },
       last && [`${(good || last).value} ${unit}`, `${unit === 'kg' ? 'heaviest set of the workout' : 'best set of the workout'}, ${long((good || last).day)}${vs && ` · ${vs}`}`],
       !last ? 'Not logged yet.' : !good ? 'Reps not recorded, so it is shown as a try.' : last !== good ? `Since then ${last.value} ${unit} on ${long(last.day)}, reps not recorded, so it is shown as a try.` : '', picker);
   };
@@ -221,8 +191,8 @@ export function renderProgress(root, data) {
     <optgroup label="Exercises">${opt(options.filter(([v]) => v[0] === 'e'))}</optgroup><optgroup label="Measurements">${opt(options.filter(([v]) => v[0] === 'm'))}</optgroup></select></div>`;
 
   root.innerHTML = `<div class="wfilter" role="group" aria-label="Period">${RANGES.map(([id, n]) => `<button class="chip" type="button" data-prange="${id}" aria-pressed="${range === id}">${n}</button>`).join('')}</div>
-    <div class="tcharts">${weightCard()}${planned.map((k) => liftCard(`lift-${k}`, k)).join('')}${measureCard('pushups', 'pushups_max')}
-    ${extra ? (extra[0] === 'e' ? liftCard('more', extra.slice(2), picker) : measureCard('more', extra.slice(2), '', picker)) : ''}</div>`;
+    <div class="tcharts">${measureCard('weight', 'weight')}${planned.map((k) => liftCard(`lift-${k}`, k)).join('')}${data.measurements.some((x) => x.metric === 'pushups_max') ? measureCard('pushups', 'pushups_max') : ''}
+    ${extra ? (extra[0] === 'e' ? liftCard('more', extra.slice(2), picker) : measureCard('more', extra.slice(2), picker)) : ''}</div>`;
   for (const [id, c] of charts) draw(document.getElementById(`chart-${id}`), c);
 
   const again = (focus) => { const y = root.scrollTop; renderProgress(root, data); root.scrollTop = y; root.querySelector(focus)?.focus(); };
