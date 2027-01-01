@@ -38,6 +38,11 @@ const LISTS = [
   { id: 'big', name: 'Big shopping', add: 'Add something to buy', doneLabel: 'Bought' },
   { id: 'travel', name: 'Travel', add: 'Add something to pack', doneLabel: 'Packed' },
 ];
+// Your own lists are checklist records too, kept under this name: the title is the list's name
+// and the id is what its items have in `list`. So they sync like any other item.
+const OWN_LISTS = '@lists';
+const allLists = () => [...LISTS, ...store.listItems(OWN_LISTS).map((l) =>
+  ({ id: l.id, name: l.title, add: 'Add an item', doneLabel: 'Done', own: true }))];
 
 // Daily routine. The day turns over at 4:00, so late-evening ticks count for the evening before.
 const DAILY = [
@@ -54,7 +59,7 @@ const ui = {
   section: ['culture', 'lists', 'reports', 'plants', 'training'].includes(lsGet('wb.section')) ? lsGet('wb.section') : 'board',
   range: RANGES.some((r) => r.id === lsGet('wb.range')) ? lsGet('wb.range') : '30',
   custom: { from: lsGet('wb.rfrom') || '', to: lsGet('wb.rto') || '' },
-  list: LISTS.some((l) => l.id === lsGet('wb.list')) ? lsGet('wb.list') : 'groceries',
+  list: lsGet('wb.list') || 'groceries',         // checked against the lists when drawn
   gfilter: '',                                  // groceries: '' = all, or a GKINDS id
   kind: KINDS.some((k) => k.id === lsGet('wb.kind')) ? lsGet('wb.kind') : 'book',
   view: null,
@@ -715,15 +720,18 @@ window.addEventListener('hashchange', offerImport);
 
 function renderLists() {
   if (ui.view !== 'board' || ui.section !== 'lists') return;
+  const lists = allLists();
+  const list = lists.find((l) => l.id === ui.list) || lists[0];   // the open list may be gone
+  ui.list = list.id;
   const ae = document.activeElement;
   const typing = ae?.id === 'lquick' ? { value: ae.value, start: ae.selectionStart } : null;
   const draft = typing ? typing.value : ($('#lquick')?.dataset.ladd === ui.list ? $('#lquick').value : '');
   const scrollTop = $('#llist').scrollTop;
 
-  $('#listTabs').innerHTML = LISTS.map((l) =>
-    `<button class="chip" type="button" role="tab" data-ltab="${l.id}" aria-selected="${ui.list === l.id}" aria-pressed="${ui.list === l.id}">${l.name}<span class="count">${store.listTodo(l.id).length}</span></button>`).join('');
+  $('#listTabs').innerHTML = lists.map((l) =>
+    `<button class="chip" type="button" role="tab" data-ltab="${l.id}" aria-selected="${ui.list === l.id}" aria-pressed="${ui.list === l.id}"><span class="lname">${esc(l.name)}</span><span class="count">${store.listTodo(l.id).length}</span></button>`).join('')
+    + '<button class="chip" type="button" data-lnew>+ New list</button>';
 
-  const list = LISTS.find((l) => l.id === ui.list);
   const groceries = list.id === 'groceries';
   const allTodo = store.listTodo(list.id);
   const todo = allTodo.filter(inFilter);
@@ -753,7 +761,8 @@ function renderLists() {
         <button class="btn small" type="button" data-lact="uncheck">Uncheck all</button>
         <button class="btn small" type="button" data-lact="clear">Remove checked</button>
       </div>
-      <ul class="litems">${done.map(row).join('')}</ul>` : ''}`;
+      <ul class="litems">${done.map(row).join('')}</ul>` : ''}
+    ${list.own ? '<button class="btn small lown" type="button" data-lown>Rename or delete list</button>' : ''}`;
 
   const input = $('#lquick');
   input.value = draft;
@@ -795,13 +804,51 @@ function listAction(kind) {
   }
 }
 
+const openList = (id) => { ui.list = id; lsSet('wb.list', id); $('#llist').scrollTop = 0; renderLists(); };
+
+// Add a list (no argument), or rename or delete one of your own.
+function openOwnList(rec) {
+  openLayer(`
+    <form class="sheet" id="ownListSheet" role="dialog" aria-modal="true" aria-labelledby="ol-h" novalidate>
+      <h3 id="ol-h">${rec ? 'Edit list' : 'New list'}</h3>
+      <div class="field"><label for="ol-name">Name</label><input id="ol-name" required maxlength="60" value="${esc(rec?.title || '')}" placeholder="e.g. Camping" autocomplete="off" enterkeyhint="done"></div>
+      <div class="actions">
+        ${rec ? '<button type="button" class="btn danger" id="ol-del">Delete</button>' : ''}
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">${rec ? 'Save' : 'Add'}</button>
+      </div>
+    </form>`);
+  const sheet = $('#ownListSheet');
+  $('#ol-del', sheet)?.addEventListener('click', () => {
+    const ids = [...store.listItems(rec.id).map((i) => i.id), rec.id];   // its items go with it
+    const at = new Date().toISOString();
+    ids.forEach((id) => store.updateListItem(id, { deleted_at: at }));
+    closeSheet();
+    toast(`Deleted: ${rec.title}`, 'Undo', () => {
+      ids.forEach((id) => store.updateListItem(id, { deleted_at: null }));
+      openList(rec.id);
+    });
+  });
+  sheet.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = $('#ol-name').value.trim();
+    if (!title) return $('#ol-name').focus();
+    closeSheet();
+    if (rec) return store.updateListItem(rec.id, { title });
+    openList(store.createListItem({ list: OWN_LISTS, title }).id);
+    $('#lquick')?.focus();
+  });
+  if (!rec || !isPhone()) $('#ol-name').focus();
+}
+
 function openListItem(item) {
   openLayer(`
     <form class="sheet" id="listSheet" role="dialog" aria-modal="true" aria-labelledby="ls-h" novalidate>
       <h3 id="ls-h">Edit</h3>
       <div class="field"><label for="l-title">Item</label><input id="l-title" required maxlength="500" value="${esc(item.title)}" enterkeyhint="done"></div>
       <div class="field"><label for="l-list">List</label><select id="l-list">${
-        LISTS.map((l) => `<option value="${l.id}" ${item.list === l.id ? 'selected' : ''}>${l.name}</option>`).join('')}</select></div>
+        allLists().map((l) => `<option value="${l.id}" ${item.list === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
       ${item.list === 'groceries' ? `<div class="field"><label for="l-kind">Type</label><select id="l-kind">${
         GKINDS.map((k) => `<option value="${k.id}" ${kindOf(item) === k ? 'selected' : ''}>${k.icon} ${k.name}</option>`).join('')}</select></div>` : ''}
       <div class="actions">
@@ -876,7 +923,9 @@ document.addEventListener('click', (e) => {
   if (plant && !el.closest('#layer')) return openPlant(store.plants.get(plant.dataset.pid));
 
   const ltab = el.closest('[data-ltab]');
-  if (ltab) { ui.list = ltab.dataset.ltab; lsSet('wb.list', ui.list); $('#llist').scrollTop = 0; return renderLists(); }
+  if (ltab) return openList(ltab.dataset.ltab);
+  if (el.closest('[data-lnew]')) return openOwnList(null);
+  if (el.closest('[data-lown]')) return openOwnList(store.checklist.get(ui.list));
   const ltoggle = el.closest('[data-ltoggle]');
   if (ltoggle) return toggleListItem(ltoggle.dataset.ltoggle);
   const lkind = el.closest('[data-lkind]');
