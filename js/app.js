@@ -182,27 +182,45 @@ function weatherChip(day, g) {
     aria-label="${g.period} weather: ${v ?? 'not rated'}" title="${g.period} weather (1–10)"><span class="box" aria-hidden="true">${v ?? '–'}</span><svg class="wicon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.95 12.5A4 4 0 0 0 8 13"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg><span class="name">Weather</span></button>`;
 }
 
+// Yesterday can be rated too, for when you forgot. The chips always show today.
 function openRating(key) {
   const g = DAILY.find((x) => x.key === key);
-  const day = routineDay();
-  const cur = store.getRating(day, key);
+  const now = routineDay();
+  const days = { Today: now, Yesterday: iso(addDays(parseDay(now), -1)) };
+  let pick = 'Today';
   openLayer(`
     <div class="sheet" id="rateSheet" role="dialog" aria-modal="true" aria-labelledby="rt-h">
       <h3 id="rt-h">${g.period} weather</h3>
-      <p class="muted">How is it overall, from 1 to 10?</p>
+      <div class="seg two" role="group" aria-label="Day">${Object.keys(days).map((d) =>
+        `<button type="button" data-rate-day="${d}">${d}</button>`).join('')}</div>
+      <p class="muted" id="rateAsk" aria-live="polite"></p>
       <div class="rate-grid">${Array.from({ length: 10 }, (_, i) => i + 1).map((n) =>
-        `<button type="button" data-rate-val="${n}" aria-pressed="${cur === n}">${n}</button>`).join('')}</div>
+        `<button type="button" data-rate-val="${n}">${n}</button>`).join('')}</div>
       <div class="actions">
-        ${cur != null ? '<button type="button" class="btn danger" data-rate-val="">Clear</button>' : ''}
+        <button type="button" class="btn danger" data-rate-val="">Clear</button>
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancel</button>
       </div>
     </div>`);
-  $('#rateSheet').addEventListener('click', (e) => {
+  const sheet = $('#rateSheet');
+  const show = () => {
+    const cur = store.getRating(days[pick], key);
+    sheet.querySelectorAll('[data-rate-day]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.rateDay === pick));
+    sheet.querySelectorAll('.rate-grid button').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.rateVal) === cur));
+    sheet.querySelector('.btn.danger').hidden = cur == null;
+    $('#rateAsk').textContent = `${fmt(parseDay(days[pick]))}: how ${pick === 'Today' ? 'is' : 'was'} it overall, from 1 to 10?`;
+  };
+  show();
+  sheet.addEventListener('click', (e) => {
+    const d = e.target.closest('[data-rate-day]');
+    if (d) { pick = d.dataset.rateDay; show(); return; }
     const b = e.target.closest('[data-rate-val]');
     if (!b) return;
-    store.setRating(day, key, b.dataset.rateVal ? Number(b.dataset.rateVal) : null);
+    const value = b.dataset.rateVal ? Number(b.dataset.rateVal) : null;
+    store.setRating(days[pick], key, value);
     closeSheet();
+    // The chip doesn't show yesterday, so say that it was saved.
+    if (pick === 'Yesterday') toast(`Yesterday ${g.period.toLowerCase()}: ${value ?? 'rating cleared'}`);
   });
 }
 
