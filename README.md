@@ -12,7 +12,8 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
   back to the front, when the connection returns, and every 30 seconds.
 - **Sections**, switched with the menu at the bottom:
   - **Board** — tasks in three lanes: Backlog, This week, Today.
-  - **Lists** — checklists for groceries, big shopping and travel. Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
+  - **Lists** — checklists for groceries, big shopping and travel, plus your own (*+ New list*). Tap an item to tick it; *Uncheck all* reuses a list (e.g. for the next trip), *Remove checked* clears what you bought.
+    *Rename or delete list* is at the bottom of each list you added.
     Groceries are marked 🍎 food or 🧴 drugstore, guessed from the name; tap the icon to change it, and use the
     filters to see only one kind.
   - **Plants** — each plant has care activities (water, fertilise, mist, clean, rotate, repot or your own), each with
@@ -117,7 +118,7 @@ Devices download the new version in the background and show "A new version is re
 | `js/groceries.js` | Food or drugstore: the words the guess is based on |
 | `js/rules.js` | Daily automatic moves |
 | Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
-| Checklists | `checklist_items` table in `supabase/schema.sql`; lists defined in `LISTS` in `js/app.js` |
+| Checklists | `checklist_items` table in `supabase/schema.sql`; built-in lists defined in `LISTS` in `js/app.js`, your own stored in the same table under `@lists` |
 | `js/training-rules.js` | Training rules and the import file format (plain functions) |
 | `js/training.js`, `js/training-ui.js` | Workouts and the board; the Training section |
 | `js/training-charts.js` | Progress charts |
