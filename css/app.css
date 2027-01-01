@@ -319,6 +319,7 @@ body.board-mode { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 .field textarea { min-height: 70px; resize: vertical; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 3px; gap: 3px; }
+.seg.two { grid-template-columns: repeat(2, 1fr); flex: none; }
 .seg button { border: 0; background: transparent; border-radius: 6px; padding: 7px 4px; font-size: .85rem; }
 .seg button[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
 .actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }

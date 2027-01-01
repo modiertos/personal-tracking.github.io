@@ -28,7 +28,7 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     The exercises in each workout and the weekly goal are at the bottom of *Week*.
     *Coach* (optional, see below) looks at your training and suggests plan changes for you to accept.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
-    (nothing is fetched from the internet). Reports charts the average of the whole day;
+    (nothing is fetched from the internet). Forgot last night? Switch to *Yesterday* in the same window. Reports charts the average of the whole day;
     the *Morning* and *Evening* filters show just that part of the day.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
     tasks were open over time, including the Backlog lane (recorded daily from the moment this feature arrived).
