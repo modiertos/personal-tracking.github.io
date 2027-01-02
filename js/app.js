@@ -129,7 +129,6 @@ function showBoard() {
   store.recordSnapshot(iso(today()));
   scheduleMidnight();
   sync.syncNow();
-  if (isPhone()) requestAnimationFrame(() => goToLane('today', false));
   setTimeout(offerImport, 400);
 }
 
@@ -233,14 +232,44 @@ function openRating(key) {
 setInterval(() => { if (ui.view === 'board' && $('#daily').dataset.day !== routineDay()) { renderDaily(); renderPlants(); trainingUI.render(); } }, 60_000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderDaily(); });
 
-// Phone: show one lane. Tabs and swipes both end up here.
-function goToLane(id, smooth = true) {
+// Phone: show one lane at a time. `ui.active` decides which; the board's scroll position follows it,
+// and only a swipe by the user changes it the other way round.
+let laneGoal = null;      // lane being scrolled to after a tap on a tab
+let laneSettle;
+
+function setActiveLane(id) {
   ui.active = id;
   $$('[data-tab]').forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === id));
-  const b = $('#board');
-  const col = $(`#col-${id}`);
-  if (col) b.scrollTo({ left: col.offsetLeft - b.firstElementChild.offsetLeft, behavior: smooth ? 'smooth' : 'auto' });
 }
+function goToLane(id, smooth = true) {
+  const b = $('#board');
+  laneGoal = id;
+  setActiveLane(id);
+  b.scrollTo({ left: $(`#col-${id}`).offsetLeft - b.firstElementChild.offsetLeft, behavior: smooth ? 'smooth' : 'auto' });
+  settleLane(500);
+}
+// Once scrolling has stopped, the tabs show the lane that is really on screen.
+function settleLane(ms) {
+  clearTimeout(laneSettle);
+  laneSettle = setTimeout(() => { laneGoal = null; laneFromScroll(); }, ms);
+}
+function laneFromScroll() {
+  const b = $('#board');
+  if (laneGoal || !b.clientWidth || !isPhone()) return;
+  const id = COLS[Math.round(b.scrollLeft / b.clientWidth)]?.id;
+  if (id && id !== ui.active) setActiveLane(id);
+}
+$('#board').addEventListener('scroll', () => { laneFromScroll(); settleLane(150); }, { passive: true });
+$('#board').addEventListener('touchstart', () => { laneGoal = null; }, { passive: true });
+
+// A hidden board can't be scrolled, so line it up with the active lane whenever it appears or its width changes.
+let boardWidth = 0;
+new ResizeObserver(() => {
+  const b = $('#board');
+  if (b.clientWidth === boardWidth) return;
+  boardWidth = b.clientWidth;
+  if (boardWidth && isPhone() && b.firstElementChild) goToLane(ui.active, false);
+}).observe($('#board'));
 
 async function applyRules() {
   training.reconcile();                  // workouts whose day has passed leave the board first
@@ -374,46 +403,52 @@ function dueHTML(t, d) {
 
 const visible = (status) => store.tasksIn(status).filter((t) => !ui.filters.size || ui.filters.has(t.category_id));
 
+// Writes only real changes: replacing unchanged elements would drop a tap or a swipe in progress.
+function setHTML(el, html) {
+  if (el.drawn === html) return;
+  el.drawn = html;
+  el.innerHTML = html;
+}
+
+// The tabs and lanes are built once and stay in place; only their contents are redrawn.
+function buildBoard() {
+  $('#tabs').innerHTML = COLS.map((c) =>
+    `<button type="button" role="tab" data-tab="${c.id}" aria-selected="${ui.active === c.id}">${c.name}<span class="count"></span></button>`).join('');
+  $('#board').innerHTML = COLS.map((c) => `
+    <section class="col" data-col="${c.id}" id="col-${c.id}" aria-label="${c.name}">
+      <div class="col-head"><h2>${c.name}</h2><span class="count"></span><span class="range"></span></div>
+      <input class="quick" id="quick-${c.id}" data-add="${c.id}" placeholder="+ Add to ${c.name.toLowerCase()}" autocomplete="off" enterkeyhint="done">
+      <div class="list" data-list="${c.id}"></div>
+    </section>`).join('');
+}
+
+function cardHTML(t, d) {
+  const cat = store.catById(t.category_id);
+  return `
+    <article class="card" draggable="true" data-id="${t.id}" style="--c:${catColor(cat)}" tabindex="0">
+      <div class="t">${esc(t.title)}</div>
+      <div class="meta">${cat ? `<span class="tag">${esc(cat.name)}</span>` : ''}${dueHTML(t, d)}${t.notes ? '<span class="has-notes" title="Has notes">≡</span>' : ''}</div>
+      <button class="move" type="button" data-move="${t.id}" aria-label="Move “${esc(t.title)}” to another lane" title="Move">⇄</button>
+      <button class="done" type="button" data-done="${t.id}" aria-label="Mark “${esc(t.title)}” done" title="Done">✓</button>
+    </article>`;
+}
+
 function renderBoard() {
   if (ui.view !== 'board') return;
   const d = today();
+  if (!$('#board').firstElementChild) buildBoard();
 
-  // Keep whatever the user is typing in a quick-add field across re-renders.
-  const ae = document.activeElement;
-  const keep = ae?.matches?.('.quick') ? { id: ae.id, value: ae.value, start: ae.selectionStart } : null;
-  const drafts = Object.fromEntries($$('.quick').map((i) => [i.id, i.value]));
-  const board = $('#board');
-  const scroll = { left: board.scrollLeft, tops: Object.fromEntries($$('.col', board).map((c) => [c.id, c.scrollTop])) };
-
-
-  $('#tabs').innerHTML = COLS.map((c) =>
-    `<button type="button" role="tab" data-tab="${c.id}" aria-selected="${ui.active === c.id}">${c.name}<span class="count">${visible(c.id).length}</span></button>`).join('');
-
-  $('#board').innerHTML = COLS.map((c) => {
+  for (const c of COLS) {
     const list = visible(c.id);
-    return `
-    <section class="col" data-col="${c.id}" id="col-${c.id}" aria-label="${c.name}">
-      <div class="col-head"><h2>${c.name}</h2><span class="count">${list.length}</span><span class="range">${rangeLabel(c.id, d)}</span></div>
-      <input class="quick" id="quick-${c.id}" data-add="${c.id}" placeholder="+ Add to ${c.name.toLowerCase()}" autocomplete="off" enterkeyhint="done">
-      <div class="list" data-list="${c.id}">
-        ${list.length ? list.map((t) => {
-          const cat = store.catById(t.category_id);
-          return `
-          <article class="card" draggable="true" data-id="${t.id}" style="--c:${catColor(cat)}" tabindex="0">
-            <div class="t">${esc(t.title)}</div>
-            <div class="meta">${cat ? `<span class="tag">${esc(cat.name)}</span>` : ''}${dueHTML(t, d)}${t.notes ? '<span class="has-notes" title="Has notes">≡</span>' : ''}</div>
-            <button class="move" type="button" data-move="${t.id}" aria-label="Move “${esc(t.title)}” to another lane" title="Move">⇄</button>
-            <button class="done" type="button" data-done="${t.id}" aria-label="Mark “${esc(t.title)}” done" title="Done">✓</button>
-          </article>`;
-        }).join('') : `<div class="empty">${c.id === 'today' ? 'Nothing for today. Pull something from This week.' : 'No tasks here.'}</div>`}
-      </div>
-    </section>`;
-  }).join('');
-
-  board.scrollLeft = scroll.left;
-  for (const [id, top] of Object.entries(scroll.tops)) { const c = document.getElementById(id); if (c) c.scrollTop = top; }
-  for (const [id, v] of Object.entries(drafts)) { const el = document.getElementById(id); if (el) el.value = v; }
-  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.value; el.focus(); el.setSelectionRange(keep.start, keep.start); } }
+    const col = $(`#col-${c.id}`);
+    setHTML($(`[data-tab="${c.id}"] .count`), String(list.length));
+    setHTML($('.col-head .count', col), String(list.length));
+    setHTML($('.col-head .range', col), rangeLabel(c.id, d));
+    const top = col.scrollTop;
+    setHTML($('.list', col), list.map((t) => cardHTML(t, d)).join('')
+      || `<div class="empty">${c.id === 'today' ? 'Nothing for today. Pull something from This week.' : 'No tasks here.'}</div>`);
+    if (col.scrollTop !== top) col.scrollTop = top;
+  }
 }
 
 // ─── Culture ─────────────────────────────────────────────
@@ -1081,16 +1116,6 @@ document.addEventListener('keydown', (e) => {
     $(`#quick-${status}`)?.focus();
   }
 });
-
-// Swiping between lanes on a phone keeps the tabs in step.
-$('#board').addEventListener('scroll', () => {
-  const b = $('#board');
-  const id = COLS[Math.round(b.scrollLeft / Math.max(1, b.clientWidth))]?.id;
-  if (id && id !== ui.active) {
-    ui.active = id;
-    $$('[data-tab]').forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === id));
-  }
-}, { passive: true });
 
 // ─── Drag and drop (desktop) ─────────────────────────────
 
