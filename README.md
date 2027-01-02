@@ -29,8 +29,11 @@ Plain HTML, CSS and JavaScript, so there's no build step. GitHub Pages serves th
     The exercises in each workout and the weekly goal are at the bottom of *Week*.
     *Coach* (optional, see below) looks at your training and suggests plan changes for you to accept.
   - **Weather** — next to Morning and Evening at the top: tap *Weather* and rate the day 1–10 yourself
-    (nothing is fetched from the internet). Forgot last night? Switch to *Yesterday* in the same window. Reports charts the average of the whole day;
+    (your ratings are never based on a forecast). Forgot last night? Switch to *Yesterday* in the same window. Reports charts the average of the whole day;
     the *Morning* and *Evening* filters show just that part of the day.
+    Below it, the *Weather sensitivity index* for Warsaw: 1 (calm) to 10 (hardest), estimated from pressure and
+    temperature changes, gusts and heat. The data comes from [Open-Meteo](https://open-meteo.com/) when you open Reports;
+    only Warsaw's coordinates and the dates are sent. It is a rule of thumb, not a medical index.
   - **Reports** — tasks completed in a date range (with a chart and a split by category), and how many
     tasks were open over time, including the Backlog lane (recorded daily from the moment this feature arrived).
   - **Culture** — simple lists of books, movies, exhibitions, sports and music to get to. ✓ marks one as done.
@@ -117,6 +120,7 @@ Devices download the new version in the background and show "A new version is re
 | `js/sync.js` | Push/pull with Supabase |
 | `js/groceries.js` | Food or drugstore: the words the guess is based on |
 | `js/rules.js` | Daily automatic moves |
+| `js/meteo.js` | Weather sensitivity index: the formula and the download |
 | Culture section | `culture_items` table in `supabase/schema.sql`; UI in `js/app.js` |
 | Checklists | `checklist_items` table in `supabase/schema.sql`; built-in lists defined in `LISTS` in `js/app.js`, your own stored in the same table under `@lists` |
 | `js/training-rules.js` | Training rules and the import file format (plain functions) |
