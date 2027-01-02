@@ -2,6 +2,7 @@
 // Charts are plain SVG drawn to the width of their box; every value is also in a table.
 
 import * as store from './store.js';
+import * as meteo from './meteo.js';
 import { iso, startOfDay, addDays, weekStart, fmt } from './dates.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,9 +97,13 @@ const WEATHER_VIEWS = [
 ];
 let weatherView = 'day'; // kept while the app is open, so a background redraw doesn't reset it
 
-function weatherData(days, periods) {
+const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+
+const weatherData = (days, periods) =>
+  averages(days, (d) => mean(periods.map((p) => store.getRating(iso(d), p)).filter((x) => x != null)));
+
+function averages(days, valueOf) {
   const unit = days.length <= 90 ? 'day' : 'week';
-  const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
   const round = (v) => (v == null ? null : Math.round(v * 10) / 10);
   const groups = new Map();
   const all = [];
@@ -106,7 +111,7 @@ function weatherData(days, periods) {
     const start = unit === 'day' ? d : weekStart(d);
     const key = iso(start);
     if (!groups.has(key)) groups.set(key, { start, vals: [] });
-    const v = mean(periods.map((p) => store.getRating(iso(d), p)).filter((x) => x != null));
+    const v = valueOf(d);
     if (v != null) { groups.get(key).vals.push(v); all.push(v); }
   }
   const list = [...groups.values()];
@@ -295,10 +300,12 @@ export function renderReports(root, range) {
       <h2 id="r-weather">Overall weather</h2>
       <p class="rspan">${span}</p>
       <div id="weatherBody"></div>
+      <div class="meteo" id="meteoBody"></div>
     </section>`;
 
   barChart(root.querySelector('#chartDone'), b.list);
   renderWeather(root.querySelector('#weatherBody'), days);
+  renderMeteo(root.querySelector('#meteoBody'), days);
   lineChart(root.querySelector('#chartOpen'), labels, longs, series);
 }
 
@@ -324,4 +331,33 @@ function renderWeather(box, days) {
     renderWeather(box, days);
     box.querySelector(`[data-weather="${weatherView}"]`).focus();
   }));
+}
+
+// Weather-sensitivity index for Warsaw, on the same days and scale as your own ratings above.
+function renderMeteo(box, days) {
+  drawMeteo(box, days, 'loading');
+  meteo.load(days[0], days.at(-1)).then((ok) => { if (box.isConnected) drawMeteo(box, days, ok ? 'ready' : 'failed'); });
+}
+
+function drawMeteo(box, days, state) {
+  const m = averages(days, (d) => meteo.get(iso(d)));
+  const title = '<h3>Weather sensitivity index · Warsaw</h3>';
+  const failed = 'Some weather data could not be downloaded. Open Reports again in a minute, with an internet connection.';
+  if (m.avg == null) {
+    box.innerHTML = `${title}<p class="rsub" role="status">${state === 'loading' ? 'Loading weather data…' : state === 'failed' ? failed : 'No weather data for this period.'}</p>`;
+    return;
+  }
+  const now = meteo.get(iso(new Date()));
+  const showToday = now != null && iso(days.at(-1)) >= iso(new Date());
+  const tableOpen = box.querySelector('details')?.open;
+  box.innerHTML = `${title}
+    <div class="hero"><strong>${m.avg.toFixed(1)}</strong><span>average out of 10${showToday ? ` · today ${now} (${meteo.levelOf(now)})` : ''}</span></div>
+    <p class="rsub">1 = calm, 10 = hardest on weather-sensitive people${m.unit === 'week' ? ' · chart shows weekly averages' : ''}</p>
+    <div class="chart" id="chartMeteo"></div>
+    ${state === 'failed' ? `<p class="rnote" role="status">${failed}</p>` : ''}
+    <p class="rnote">An estimate from changes in pressure and temperature, wind gusts and heat; not a medical index. Today includes the forecast. Data: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
+    <details class="rtable"${tableOpen ? ' open' : ''}><summary>Show as table</summary><table><thead><tr><th>${m.unit === 'day' ? 'Day' : 'Week'}</th><th>Index</th></tr></thead>
+      <tbody>${m.longs.map((l, i) => `<tr><td>${esc(l)}</td><td>${m.values[i] ?? '–'}</td></tr>`).join('')}</tbody></table></details>`;
+  lineChart(box.querySelector('#chartMeteo'), m.labels, m.longs, [{ name: 'Sensitivity index', color: 'var(--s2)', values: m.values }],
+    { max: 10, ticks: [0, 2, 4, 6, 8, 10], empty: 'no data', label: 'Weather sensitivity index for Warsaw' });
 }
