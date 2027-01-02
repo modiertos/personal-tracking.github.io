@@ -333,7 +333,7 @@ function renderWeather(box, days) {
   }));
 }
 
-// Weather-sensitivity index for Warsaw, on the same days and scale as your own ratings above.
+// Weather comfort index for Warsaw (10 = best), on the same days and scale as your own ratings above.
 function renderMeteo(box, days) {
   drawMeteo(box, days, 'loading');
   meteo.load(days[0], days.at(-1)).then((ok) => { if (box.isConnected) drawMeteo(box, days, ok ? 'ready' : 'failed'); });
@@ -341,7 +341,7 @@ function renderMeteo(box, days) {
 
 function drawMeteo(box, days, state) {
   const m = averages(days, (d) => meteo.get(iso(d)));
-  const title = '<h3>Weather sensitivity index · Warsaw</h3>';
+  const title = '<h3>Weather comfort index · Warsaw</h3>';
   const failed = 'Some weather data could not be downloaded. Open Reports again in a minute, with an internet connection.';
   if (m.avg == null) {
     box.innerHTML = `${title}<p class="rsub" role="status">${state === 'loading' ? 'Loading weather data…' : state === 'failed' ? failed : 'No weather data for this period.'}</p>`;
@@ -352,12 +352,12 @@ function drawMeteo(box, days, state) {
   const tableOpen = box.querySelector('details')?.open;
   box.innerHTML = `${title}
     <div class="hero"><strong>${m.avg.toFixed(1)}</strong><span>average out of 10${showToday ? ` · today ${now} (${meteo.levelOf(now)})` : ''}</span></div>
-    <p class="rsub">1 = calm, 10 = hardest on weather-sensitive people${m.unit === 'week' ? ' · chart shows weekly averages' : ''}</p>
+    <p class="rsub">10 = best, 1 = hardest on weather-sensitive people${m.unit === 'week' ? ' · chart shows weekly averages' : ''}</p>
     <div class="chart" id="chartMeteo"></div>
     ${state === 'failed' ? `<p class="rnote" role="status">${failed}</p>` : ''}
     <p class="rnote">An estimate from changes in pressure and temperature, wind gusts and heat; not a medical index. Today includes the forecast. Data: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
     <details class="rtable"${tableOpen ? ' open' : ''}><summary>Show as table</summary><table><thead><tr><th>${m.unit === 'day' ? 'Day' : 'Week'}</th><th>Index</th></tr></thead>
       <tbody>${m.longs.map((l, i) => `<tr><td>${esc(l)}</td><td>${m.values[i] ?? '–'}</td></tr>`).join('')}</tbody></table></details>`;
-  lineChart(box.querySelector('#chartMeteo'), m.labels, m.longs, [{ name: 'Sensitivity index', color: 'var(--s2)', values: m.values }],
-    { max: 10, ticks: [0, 2, 4, 6, 8, 10], empty: 'no data', label: 'Weather sensitivity index for Warsaw' });
+  lineChart(box.querySelector('#chartMeteo'), m.labels, m.longs, [{ name: 'Comfort index', color: 'var(--s2)', values: m.values }],
+    { max: 10, ticks: [0, 2, 4, 6, 8, 10], empty: 'no data', label: 'Weather comfort index for Warsaw' });
 }

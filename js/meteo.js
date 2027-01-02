@@ -1,4 +1,4 @@
-// Weather-sensitivity index for Warsaw, 1 (calm) to 10 (very demanding), worked out per day from
+// Weather comfort index for Warsaw, 1 (hardest on weather-sensitive people) to 10 (best), worked out per day from
 // public weather data (Open-Meteo). Our own rule of thumb, not an official or medical index.
 // Only Warsaw's coordinates and dates are sent. Results are kept on the device for offline use.
 
@@ -7,7 +7,7 @@ import { iso, today, addDays, parseDay } from './dates.js';
 const PLACE = 'latitude=52.23&longitude=21.01&timezone=Europe%2FWarsaw&hourly=pressure_msl,temperature_2m,apparent_temperature,wind_gusts_10m';
 const ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
 const FORECAST = 'https://api.open-meteo.com/v1/forecast';
-const KEY = 'wb.meteo';
+const KEY = 'wb.meteo.comfort'; // 'wb.meteo' held the first version, where 10 was the worst
 const RECENT = 10;            // days back taken from the forecast service; the archive lags by a few days
 const REFRESH = 3 * 36e5;     // how often the recent days are fetched again
 const RETRY = 60e3;           // pause after a failed or incomplete download
@@ -19,12 +19,12 @@ const FIRST = '1940-01-02';   // the archive starts on 1 January 1940
 const ramp = (v, low, high, points) => Math.max(0, Math.min(1, (v - low) / (high - low))) * points;
 
 export function indexOf({ pressure, temp, gust, feels }) {
-  const score = 1
+  const strain = 0
     + ramp(pressure, 3, 15, 5)   // largest pressure change over 12 hours, hPa
     + ramp(temp, 2, 8, 2)        // change of average temperature from the day before, °C
     + ramp(gust, 40, 80, 1.5)    // strongest gust, km/h
     + ramp(feels, 27, 35, 1.5);  // heat: highest "feels like" temperature, °C
-  return Math.min(10, Math.round(score));
+  return Math.max(1, 10 - Math.round(strain));
 }
 
 // Hourly data → { 'YYYY-MM-DD': index }. The first day only serves as the "day before".
@@ -57,12 +57,13 @@ export function scoreDays(h) {
   return out;
 }
 
-export const levelOf = (v) => (v < 3.5 ? 'low' : v < 6.5 ? 'moderate' : 'high');
+export const levelOf = (v) => (v > 7.5 ? 'good' : v > 4.5 ? 'moderate' : 'hard');
 
 // ─── Download and keep ───────────────────────────────────
 
 let cache = { at: 0, days: {} }; // at: when the recent days were last fetched
 try {
+  localStorage.removeItem('wb.meteo');
   const saved = JSON.parse(localStorage.getItem(KEY));
   if (saved?.days) cache = saved;
 } catch { /* nothing saved, or storage unavailable */ }
